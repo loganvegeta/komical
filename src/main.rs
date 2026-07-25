@@ -170,53 +170,62 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     let tx = event_tx_clone.clone();
                     let client_clone = client.clone();
                     tokio::spawn(async move {
-                        for url in urls {
-                            let bytes_res = if url.starts_with("/") {
-                                std::fs::read(&url).map_err(|_| Box::new(std::io::Error::new(std::io::ErrorKind::NotFound, "not found")) as Box<dyn std::error::Error + Send + Sync>)
-                            } else {
-                                client_clone.download_page(&url).await
-                            };
-                            
-                            if let Ok(bytes) = bytes_res {
-                                let tx_clone = tx.clone();
-                                let url_clone = url.clone();
-                                tokio::task::spawn_blocking(move || {
-                                    if let Ok(dyn_img) = image::load_from_memory(&bytes) {
-                                        let width = dyn_img.width();
-                                        let height = dyn_img.height();
-                                        let mut resulting_images = Vec::new();
+                        let config = config::KomicalConfig::load();
+                        let throttle = tokio::time::Duration::from_millis(config.throttle_ms);
+                        
+                        let stream = futures::stream::iter(urls).map(|url| {
+                            let tx = tx.clone();
+                            let client_clone = client_clone.clone();
+                            async move {
+                                let is_local = std::path::Path::new(&url).exists();
+                                let bytes_res = if is_local {
+                                    std::fs::read(&url).map_err(|_| Box::new(std::io::Error::new(std::io::ErrorKind::NotFound, "not found")) as Box<dyn std::error::Error + Send + Sync>)
+                                } else {
+                                    client_clone.download_page(&url).await
+                                };
+                                
+                                if let Ok(bytes) = bytes_res {
+                                    let tx_clone = tx.clone();
+                                    let url_clone = url.clone();
+                                    tokio::task::spawn_blocking(move || {
+                                        if let Ok(dyn_img) = image::load_from_memory(&bytes) {
+                                            let width = dyn_img.width();
+                                            let height = dyn_img.height();
+                                            let mut resulting_images = Vec::new();
 
-                                        let num_chunks = if fit_to_width {
-                                            let chunks = (height as f32 / (width as f32 * 1.1)).ceil() as u32;
-                                            std::cmp::max(1, chunks)
-                                        } else {
-                                            1
-                                        };
-                                        
-                                        if num_chunks > 1 {
-                                            let chunk_height = height / num_chunks;
-                                            for chunk_idx in 0..num_chunks {
-                                                let y = chunk_idx * chunk_height;
-                                                let h = if chunk_idx == num_chunks - 1 { height - y } else { chunk_height };
-                                                let chunk = dyn_img.crop_imm(0, y, width, h);
-                                                let mut c_bytes = std::io::Cursor::new(Vec::new());
-                                                let _ = chunk.write_to(&mut c_bytes, image::ImageFormat::Jpeg);
-                                                resulting_images.push(c_bytes.into_inner());
+                                            let num_chunks = if fit_to_width && (height as f32 > (width as f32 * 2.5)) {
+                                                let chunks = (height as f32 / (width as f32 * 1.5)).ceil() as u32;
+                                                std::cmp::max(1, chunks)
+                                            } else {
+                                                1
+                                            };
+                                            
+                                            if num_chunks > 1 {
+                                                let chunk_height = height / num_chunks;
+                                                for chunk_idx in 0..num_chunks {
+                                                    let y = chunk_idx * chunk_height;
+                                                    let h = if chunk_idx == num_chunks - 1 { height - y } else { chunk_height };
+                                                    let chunk = dyn_img.crop_imm(0, y, width, h);
+                                                    let mut c_bytes = std::io::Cursor::new(Vec::new());
+                                                    let _ = chunk.write_to(&mut c_bytes, image::ImageFormat::Jpeg);
+                                                    resulting_images.push(c_bytes.into_inner());
+                                                }
+                                            } else {
+                                                resulting_images.push(bytes.clone());
                                             }
+                                            
+                                            let _ = tx_clone.blocking_send(AppEvent::PagePreloaded(url_clone, resulting_images));
                                         } else {
-                                            resulting_images.push(bytes.clone());
+                                            let _ = tx_clone.blocking_send(AppEvent::PagePreloaded(url_clone, vec![bytes.to_vec()]));
                                         }
-                                        
-                                        let _ = tx_clone.blocking_send(AppEvent::PagePreloaded(url_clone, resulting_images));
-                                    } else {
-                                        let _ = tx_clone.blocking_send(AppEvent::PagePreloaded(url_clone, vec![bytes.to_vec()]));
-                                    }
-                                });
+                                    });
+                                }
+                                if !is_local {
+                                    tokio::time::sleep(throttle).await;
+                                }
                             }
-                            if !url.starts_with("/") {
-                                tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-                            }
-                        }
+                        });
+                        stream.buffer_unordered(4).collect::<Vec<()>>().await;
                     });
                 }
                 Action::LoadMangaDetails(manga_id) => {
@@ -319,42 +328,42 @@ where
                                 KeyCode::Char('1') => app.main_tab = 0,
                                 KeyCode::Char('2') => app.main_tab = 1,
                                 KeyCode::Char('3') => app.main_tab = 2,
-                                KeyCode::Char('4') => {
-                                    app.main_tab = 3;
-                                    let _ = app.action_tx.send(Action::LoadDownloads).await;
-                                }
                                 KeyCode::Char('j') | KeyCode::Down => {
                                     if app.main_tab == 1 {
                                         app.next_search_result();
                                     } else if app.main_tab == 0 {
-                                        let i = match app.library_list_state.selected() {
-                                            Some(i) => if i >= app.bookmarks.len().saturating_sub(1) { i } else { i + 1 },
-                                            None => 0,
-                                        };
-                                        app.library_list_state.select(Some(i));
-                                    } else if app.main_tab == 3 {
-                                        let i = match app.downloads_list_state.selected() {
-                                            Some(i) => if i >= app.downloaded_files.len().saturating_sub(1) { i } else { i + 1 },
-                                            None => 0,
-                                        };
-                                        app.downloads_list_state.select(Some(i));
+                                        if app.active_pane == 1 {
+                                            let i = match app.library_list_state.selected() {
+                                                Some(i) => if i >= app.bookmarks.len().saturating_sub(1) { i } else { i + 1 },
+                                                None => 0,
+                                            };
+                                            app.library_list_state.select(Some(i));
+                                        } else {
+                                            let i = match app.downloads_list_state.selected() {
+                                                Some(i) => if i >= app.downloaded_files.len().saturating_sub(1) { i } else { i + 1 },
+                                                None => 0,
+                                            };
+                                            app.downloads_list_state.select(Some(i));
+                                        }
                                     }
                                 }
                                 KeyCode::Char('k') | KeyCode::Up => {
                                     if app.main_tab == 1 {
                                         app.previous_search_result();
                                     } else if app.main_tab == 0 {
-                                        let i = match app.library_list_state.selected() {
-                                            Some(i) => if i == 0 { 0 } else { i - 1 },
-                                            None => 0,
-                                        };
-                                        app.library_list_state.select(Some(i));
-                                    } else if app.main_tab == 3 {
-                                        let i = match app.downloads_list_state.selected() {
-                                            Some(i) => if i == 0 { 0 } else { i - 1 },
-                                            None => 0,
-                                        };
-                                        app.downloads_list_state.select(Some(i));
+                                        if app.active_pane == 1 {
+                                            let i = match app.library_list_state.selected() {
+                                                Some(i) => if i == 0 { 0 } else { i - 1 },
+                                                None => 0,
+                                            };
+                                            app.library_list_state.select(Some(i));
+                                        } else {
+                                            let i = match app.downloads_list_state.selected() {
+                                                Some(i) => if i == 0 { 0 } else { i - 1 },
+                                                None => 0,
+                                            };
+                                            app.downloads_list_state.select(Some(i));
+                                        }
                                     }
                                 }
                                 KeyCode::Char('b') => {
@@ -366,8 +375,18 @@ where
                                         }
                                     }
                                 }
+                                KeyCode::Left => {
+                                    if app.main_tab == 0 {
+                                        app.active_pane = 1;
+                                    }
+                                }
+                                KeyCode::Right => {
+                                    if app.main_tab == 0 {
+                                        app.active_pane = 2;
+                                    }
+                                }
                                 KeyCode::Char('X') => {
-                                    if app.main_tab == 3 {
+                                    if app.main_tab == 0 && app.active_pane == 2 {
                                         if let Some(i) = app.downloads_list_state.selected() {
                                             if let Some(file) = app.downloaded_files.get(i) {
                                                 let parts: Vec<&str> = file.split(" - ").collect();
@@ -381,34 +400,36 @@ where
                                 }
                                 KeyCode::Char('r') | KeyCode::Enter => {
                                     if app.main_tab == 0 {
-                                        // Library selection
-                                        if let Some(i) = app.library_list_state.selected() {
-                                            if let Some(b) = app.bookmarks.get(i) {
-                                                app.selected_manga = Some(api::MangaData {
-                                                    id: b.manga_id.clone(),
-                                                    title: b.title.clone(),
-                                                    cover_url: "".to_string(),
-                                                    description: "Loading...".to_string(),
-                                                    status: "Unknown".to_string(),
-                                                    manga_type: "Unknown".to_string(),
-                                                    year: "Unknown".to_string(),
-                                                });
-                                                app.current_screen = CurrentScreen::MangaDetails;
-                                                app.image_state = None;
-                                                let _ = app.action_tx.send(Action::LoadMangaDetails(b.manga_id.clone())).await;
+                                        if app.active_pane == 1 {
+                                            // Bookmarks selection
+                                            if let Some(i) = app.library_list_state.selected() {
+                                                if let Some(b) = app.bookmarks.get(i) {
+                                                    app.selected_manga = Some(api::MangaData {
+                                                        id: b.manga_id.clone(),
+                                                        title: b.title.clone(),
+                                                        cover_url: "".to_string(),
+                                                        description: "Loading...".to_string(),
+                                                        status: "Unknown".to_string(),
+                                                        manga_type: "Unknown".to_string(),
+                                                        year: "Unknown".to_string(),
+                                                    });
+                                                    app.current_screen = CurrentScreen::MangaDetails;
+                                                    app.image_state = None;
+                                                    let _ = app.action_tx.send(Action::LoadMangaDetails(b.manga_id.clone())).await;
+                                                }
                                             }
-                                        }
-                                    } else if app.main_tab == 3 {
-                                        // Downloads selection
-                                        if let Some(i) = app.downloads_list_state.selected() {
-                                            if let Some(file) = app.downloaded_files.get(i) {
-                                                let parts: Vec<&str> = file.split(" - ").collect();
-                                                if parts.len() == 2 {
-                                                    app.current_screen = CurrentScreen::Reader;
-                                                    app.reader_loading = true;
-                                                    app.reader_image_state = None;
-                                                    app.page_cache.clear();
-                                                    let _ = app.action_tx.send(Action::LoadReader(parts[0].to_string(), parts[1].to_string(), "".to_string())).await;
+                                        } else {
+                                            // Downloads selection
+                                            if let Some(i) = app.downloads_list_state.selected() {
+                                                if let Some(file) = app.downloaded_files.get(i) {
+                                                    let parts: Vec<&str> = file.split(" - ").collect();
+                                                    if parts.len() == 2 {
+                                                        app.current_screen = CurrentScreen::Reader;
+                                                        app.reader_loading = true;
+                                                        app.reader_image_state = None;
+                                                        app.page_cache.clear();
+                                                        let _ = app.action_tx.send(Action::LoadReader(parts[0].to_string(), parts[1].to_string(), "".to_string())).await;
+                                                    }
                                                 }
                                             }
                                         }

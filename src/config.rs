@@ -20,7 +20,7 @@ impl Default for KomicalConfig {
         Self {
             base_path: ".".to_string(),
             fit_to_width: true,
-            throttle_ms: 50,
+            throttle_ms: 10,
             preload_ahead: 5,
         }
     }

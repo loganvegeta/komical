@@ -39,12 +39,12 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         ])
         .split(frame.area());
 
-    let titles = vec![" [1] Library ", " [2] Search ", " [3] Settings ", " [4] Downloads "]
+    let titles = vec![" [1] Library ", " [2] Search ", " [3] Settings "]
         .into_iter()
-        .map(|t| Line::from(Span::styled(t, Style::default().fg(Color::White))))
+        .map(|t| Line::from(Span::styled(t, Style::default().fg(Color::White).bg(Color::Black))))
         .collect::<Vec<_>>();
     let tabs = ratatui::widgets::Tabs::new(titles)
-        .block(Block::default().borders(Borders::ALL).title(" Komical v1.0.0 ").border_style(Style::default().fg(Color::DarkGray)))
+        .block(dark_block(" Komical v1.0.0 "))
         .select(app.main_tab)
         .highlight_style(Style::default().fg(Color::Yellow).add_modifier(ratatui::style::Modifier::BOLD));
     frame.render_widget(tabs, chunks[0]);
@@ -77,31 +77,38 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
             .highlight_style(Style::default().fg(Color::Black).bg(Color::White).add_modifier(ratatui::style::Modifier::BOLD));
         frame.render_stateful_widget(content, chunks[2], &mut app.search_list_state);
     } else if app.main_tab == 0 {
-        let library_block = dark_block("Library");
+        let library_layout = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .split(chunks[2]);
+            
         let mut library_items = vec![];
         if app.bookmarks.is_empty() {
-            library_items.push(ratatui::widgets::ListItem::new("No bookmarks. Press 2 to search for manga and press 'b' to bookmark!"));
+            library_items.push(ratatui::widgets::ListItem::new("No bookmarks yet.").style(Style::default().fg(Color::White).bg(Color::Black)));
         } else {
             for b in &app.bookmarks {
-                library_items.push(ratatui::widgets::ListItem::new(format!("🔖 {}", b.title)));
+                library_items.push(ratatui::widgets::ListItem::new(format!("🔖 {}", b.title)).style(Style::default().fg(Color::White).bg(Color::Black)));
             }
         }
+        let b_color = if app.active_pane == 1 { Color::Cyan } else { Color::DarkGray };
+        let library_block = dark_block("Bookmarks").border_style(Style::default().fg(b_color));
         let menu = ratatui::widgets::List::new(library_items).block(library_block)
             .highlight_style(Style::default().fg(Color::Black).bg(Color::White).add_modifier(ratatui::style::Modifier::BOLD));
-        frame.render_stateful_widget(menu, chunks[2], &mut app.library_list_state);
-    } else if app.main_tab == 3 {
-        let downloads_block = dark_block("Offline Downloads");
+        frame.render_stateful_widget(menu, library_layout[0], &mut app.library_list_state);
+
         let mut download_items = vec![];
         if app.downloaded_files.is_empty() {
-            download_items.push(ratatui::widgets::ListItem::new("No downloaded chapters found. Press 'd' on a chapter to download it!"));
+            download_items.push(ratatui::widgets::ListItem::new("No downloaded chapters.").style(Style::default().fg(Color::White).bg(Color::Black)));
         } else {
             for file in &app.downloaded_files {
-                download_items.push(ratatui::widgets::ListItem::new(format!("💾 {}", file)));
+                download_items.push(ratatui::widgets::ListItem::new(format!("💾 {}", file)).style(Style::default().fg(Color::White).bg(Color::Black)));
             }
         }
-        let menu = ratatui::widgets::List::new(download_items).block(downloads_block)
+        let d_color = if app.active_pane == 2 { Color::Cyan } else { Color::DarkGray };
+        let downloads_block = dark_block("Offline Downloads").border_style(Style::default().fg(d_color));
+        let downloads_menu = ratatui::widgets::List::new(download_items).block(downloads_block)
             .highlight_style(Style::default().fg(Color::Black).bg(Color::White).add_modifier(ratatui::style::Modifier::BOLD));
-        frame.render_stateful_widget(menu, chunks[2], &mut app.downloads_list_state);
+        frame.render_stateful_widget(downloads_menu, library_layout[1], &mut app.downloads_list_state);
     } else {
         let settings_block = dark_block("Settings");
         
@@ -142,7 +149,7 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         frame.render_widget(settings_block, chunks[2]);
         
         let path_text = format!("\n  \u{1f4c2} Config File: komical.toml\n  \u{1f4c2} Downloads: {}/downloads\n  \u{1f4c2} Database: {}/komical.db\n  \u{1f338} Komical Settings", app.base_path, app.base_path);
-        frame.render_widget(Paragraph::new(path_text).style(Style::default().fg(Color::Cyan)), layout[0]);
+        frame.render_widget(Paragraph::new(path_text).style(Style::default().fg(Color::Cyan).bg(Color::Black)), layout[0]);
         frame.render_widget(table, layout[1]);
     }
 
@@ -150,9 +157,11 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
     let footer_text = if app.input_mode == crate::app::InputMode::Editing {
         "[Enter] Search  [Esc] Cancel"
     } else {
-        "[1/2/3/4] Tabs  [/] Search  [↑/↓] Nav  [Enter] View  [b] Bookmark  [q] Quit"
+        "[1/2/3] Tabs  [/] Search  [↑/↓/←/→] Nav  [Enter] View  [b] Bookmark  [X] Del  [q] Quit"
     };
-    let footer = Paragraph::new(footer_text).block(footer_block);
+    let footer = Paragraph::new(footer_text)
+        .style(Style::default().fg(Color::White).bg(Color::Black))
+        .block(footer_block);
     frame.render_widget(footer, chunks[3]);
 }
 
@@ -174,8 +183,9 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
     let header_block = dark_block(&manga_title);
     let header = Paragraph::new(Line::from(vec![
         Span::raw("                           "),
-        Span::styled("[q] Back", Style::default().fg(Color::Yellow)),
+        Span::styled("[q] Back", Style::default().fg(Color::Yellow).bg(Color::Black)),
     ]))
+    .style(Style::default().fg(Color::White).bg(Color::Black))
     .block(header_block);
     frame.render_widget(header, chunks[0]);
 
@@ -197,7 +207,9 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
         frame.render_widget(cover_block, left_chunks[0]);
         frame.render_stateful_widget(image_widget, inner_area, image_state);
     } else {
-        let content = Paragraph::new("\n\n                [ LOADING COVER... ]").block(cover_block);
+        let content = Paragraph::new("\n\n                [ LOADING COVER... ]")
+            .style(Style::default().fg(Color::White).bg(Color::Black))
+            .block(cover_block);
         frame.render_widget(content, left_chunks[0]);
     }
 
@@ -209,11 +221,14 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
             manga.status, manga.manga_type, manga.year, manga.description
         );
         let info_p = Paragraph::new(info_text)
+            .style(Style::default().fg(Color::White).bg(Color::Black))
             .block(info_block)
             .wrap(ratatui::widgets::Wrap { trim: true });
         frame.render_widget(info_p, left_chunks[1]);
     } else {
-        let content = Paragraph::new("Loading metadata...").block(info_block);
+        let content = Paragraph::new("Loading metadata...")
+            .style(Style::default().fg(Color::White).bg(Color::Black))
+            .block(info_block);
         frame.render_widget(content, left_chunks[1]);
     }
 
@@ -269,6 +284,7 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
     };
     
     let footer = Paragraph::new(footer_text)
+        .style(Style::default().fg(Color::White).bg(Color::Black))
         .block(footer_block);
     frame.render_widget(footer, chunks[2]);
 
@@ -277,6 +293,7 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
         frame.render_widget(Clear, popup_area);
         let popup_block = dark_block("Notification").border_style(Style::default().fg(Color::Yellow));
         let popup_text = Paragraph::new(format!("\n\n   {}", msg))
+            .style(Style::default().fg(Color::White).bg(Color::Black))
             .block(popup_block)
             .alignment(ratatui::layout::Alignment::Center);
         frame.render_widget(popup_text, popup_area);
@@ -328,13 +345,17 @@ fn render_reader_screen(frame: &mut Frame, app: &mut App) {
         "".to_string()
     };
 
-    let header = Paragraph::new(format!("{} {}", ch_title, page_info)).block(header_block);
+    let header = Paragraph::new(format!("{} {}", ch_title, page_info))
+        .style(Style::default().fg(Color::White).bg(Color::Black))
+        .block(header_block);
     frame.render_widget(header, chunks[0]);
 
     let content_block = dark_block("").borders(Borders::ALL);
     
     if app.reader_loading {
-        let content = Paragraph::new("\n\n\n\n\n                [ DOWNLOADING / LOADING PAGE... ]").block(content_block);
+        let content = Paragraph::new("\n\n\n\n\n                [ DOWNLOADING / LOADING PAGE... ]")
+            .style(Style::default().fg(Color::White).bg(Color::Black))
+            .block(content_block);
         frame.render_widget(content, chunks[1]);
     } else if let Some(ref mut image_state) = app.reader_image_state {
         let image_widget = StatefulImage::default();
@@ -342,12 +363,16 @@ fn render_reader_screen(frame: &mut Frame, app: &mut App) {
         frame.render_widget(content_block, chunks[1]);
         frame.render_stateful_widget(image_widget, inner_area, image_state);
     } else {
-        let content = Paragraph::new("\n\n\n\n\n                [ NO IMAGE FOUND ]").block(content_block);
+        let content = Paragraph::new("\n\n\n\n\n                [ NO IMAGE FOUND ]")
+            .style(Style::default().fg(Color::White).bg(Color::Black))
+            .block(content_block);
         frame.render_widget(content, chunks[1]);
     }
 
     let footer_block = dark_block("").borders(Borders::ALL);
     let mode_indicator = if app.fit_to_width { "FIT" } else { "FULL" };
-    let footer = Paragraph::new(format!("[Space/→] Next  [←] Prev  [f] {} Mode  [q] Back", mode_indicator)).block(footer_block);
+    let footer = Paragraph::new(format!("[Space/→] Next  [←] Prev  [f] {} Mode  [q] Back", mode_indicator))
+        .style(Style::default().fg(Color::White).bg(Color::Black))
+        .block(footer_block);
     frame.render_widget(footer, chunks[2]);
 }

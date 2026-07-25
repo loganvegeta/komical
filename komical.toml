@@ -1,0 +1,4 @@
+base_path = "."
+fit_to_width = true
+throttle_ms = 50
+preload_ahead = 5
