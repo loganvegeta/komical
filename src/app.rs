@@ -1,0 +1,149 @@
+use crate::api::{MangaData, ChapterData};
+use crate::db::Bookmark;
+use tokio::sync::mpsc;
+use ratatui_image::protocol::StatefulProtocol;
+use std::collections::HashMap;
+use ratatui::widgets::ListState;
+use std::collections::HashSet;
+
+#[derive(PartialEq)]
+pub enum CurrentScreen {
+    Main,
+    MangaDetails,
+    Reader,
+    Exiting,
+}
+
+#[derive(PartialEq)]
+pub enum InputMode {
+    Normal,
+    Editing,
+}
+
+pub enum Action {
+    Search(String),
+    FetchCover(String), // cover_url
+    BookmarkManga(String, String), // id, title
+    LoadBookmarks,
+    ToggleChapterRead(String, String, bool), // manga_id, chapter_id, read_state
+    ToggleChaptersRead(String, Vec<String>, bool), // manga_id, chapter_ids, read_state
+    LoadReadHistory(String), // manga_id
+    DownloadChapter(String, String, String), // manga_title, chapter_num, chapter_id
+    LoadReader(String, String, String), // manga_title, chapter_title, chapter_id
+    PreloadPages(Vec<String>), // urls to download
+    LoadMangaDetails(String), // manga_id from library
+}
+
+pub enum AppEvent {
+    SearchResults(Vec<MangaData>),
+    CoverDownloaded(Vec<u8>),
+    BookmarksLoaded(Vec<Bookmark>),
+    ChaptersLoaded(Vec<ChapterData>),
+    ReadHistoryLoaded(HashSet<String>),
+    DownloadProgress(usize, usize), // completed, total
+    DownloadComplete,
+    DownloadError(String),
+    ReaderPagesLoaded(Vec<String>), // urls
+    PagePreloaded(String, Vec<Vec<u8>>),
+    MangaDetailsLoaded(MangaData),
+}
+
+pub struct App {
+    pub current_screen: CurrentScreen,
+    pub input_mode: InputMode,
+    pub search_query: String,
+    pub active_pane: u8,
+    pub search_results: Vec<MangaData>,
+    pub bookmarks: Vec<Bookmark>,
+    pub is_searching: bool,
+    pub action_tx: mpsc::Sender<Action>,
+    pub image_state: Option<StatefulProtocol>,
+    pub search_list_state: ListState,
+    pub library_list_state: ListState,
+    
+    // Manga Details state
+    pub selected_manga: Option<MangaData>,
+    pub chapters: Vec<ChapterData>,
+    pub chapter_list_state: ListState,
+    pub read_chapters: HashSet<String>,
+    pub downloaded_chapters: HashSet<String>,
+    pub download_status: Option<String>,
+    pub visual_selection_start: Option<usize>,
+
+    // Reader state
+    pub reader_pages: Vec<String>,
+    pub current_page: usize,
+    pub reader_image_state: Option<StatefulProtocol>,
+    pub reader_loading: bool,
+    pub page_cache: HashMap<String, Vec<u8>>,
+    pub main_tab: usize,
+    pub base_path: String,
+}
+
+impl App {
+    pub fn new(action_tx: mpsc::Sender<Action>) -> Self {
+        Self {
+            current_screen: CurrentScreen::Main,
+            input_mode: InputMode::Normal,
+            search_query: String::new(),
+            active_pane: 1, // 1 for Menu, 2 for Search Results
+            search_results: Vec::new(),
+            bookmarks: Vec::new(),
+            is_searching: false,
+            action_tx,
+            image_state: None,
+            search_list_state: ListState::default(),
+            library_list_state: ListState::default(),
+            selected_manga: None,
+            chapters: Vec::new(),
+            chapter_list_state: ListState::default(),
+            read_chapters: HashSet::new(),
+            download_status: None,
+            reader_pages: Vec::new(),
+            current_page: 0,
+            reader_image_state: None,
+            reader_loading: false,
+            page_cache: HashMap::new(),
+            main_tab: 0,
+            base_path: std::env::var("KOMICAL_BASE_PATH").unwrap_or_else(|_| ".".to_string()),
+            downloaded_chapters: HashSet::new(),
+            visual_selection_start: None,
+        }
+    }
+    
+    pub fn next_search_result(&mut self) {
+        if self.search_results.is_empty() { return; }
+        let i = match self.search_list_state.selected() {
+            Some(i) => if i >= self.search_results.len() - 1 { 0 } else { i + 1 },
+            None => 0,
+        };
+        self.search_list_state.select(Some(i));
+    }
+
+    pub fn previous_search_result(&mut self) {
+        if self.search_results.is_empty() { return; }
+        let i = match self.search_list_state.selected() {
+            Some(i) => if i == 0 { self.search_results.len() - 1 } else { i - 1 },
+            None => 0,
+        };
+        self.search_list_state.select(Some(i));
+    }
+
+    pub fn next_chapter(&mut self) {
+        if self.chapters.is_empty() { return; }
+        let i = match self.chapter_list_state.selected() {
+            Some(i) => if i >= self.chapters.len() - 1 { 0 } else { i + 1 },
+            None => 0,
+        };
+        self.chapter_list_state.select(Some(i));
+    }
+
+    pub fn previous_chapter(&mut self) {
+        if self.chapters.is_empty() { return; }
+        let i = match self.chapter_list_state.selected() {
+            Some(i) => if i == 0 { self.chapters.len() - 1 } else { i - 1 },
+            None => 0,
+        };
+        self.chapter_list_state.select(Some(i));
+    }
+}
