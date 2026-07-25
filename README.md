@@ -1,82 +1,70 @@
-# Komical 📚
+# ✧ Komical ✧
 
-Komical is a high-performance, terminal-based manga reader written in Rust. It utilizes the Kitty Graphics Protocol to natively render high-resolution manga pages right in your terminal window, providing a beautiful and seamless reading experience without relying on ASCII approximations.
+Komical is a highly customized, ultra-fast, native terminal manga reader built in Rust. It utilizes a zero-latency multi-threaded engine to pull chapters from the Mangapill API, featuring a stunning "Anime Night Sky" terminal user interface, dynamic atmospheric audio, and flawless image scaling.
 
-## Features
-- 🚀 **Terminal Native Graphics**: Renders high-quality images directly in the terminal via the Kitty Graphics Protocol.
-- ⚡ **Asynchronous Core**: Built on Tokio to ensure the UI remains buttery smooth while downloading images concurrently.
-- 🔍 **MangaPill Integration**: Search and read mangas directly from free APIs.
-- 🔖 **Library & Bookmarking**: Save your favorite mangas to your local SQLite database.
-- 💾 **Offline Reading**: Download whole chapters in the background and read them offline.
-- 🎨 **True Dark Mode**: Sleek, immersive true-black UI aesthetic.
-- ⚙️ **Configurable**: Automatically generated `komical.toml` lets you tweak paths, throttling, and reading modes.
+## 🌸 Features
 
-## Requirements
+- **Blazing Fast Networking**: Uses asynchronous `tokio` multi-threading with batch pre-caching so pages load instantly as you read.
+- **Native TUI Rendering**: Renders manga directly inside your terminal using `ratatui` and native cell-based protocols.
+- **Anime Night Aesthetic**: Beautiful deep indigo and soft sakura pink styling, complete with a sparse, drifting petal animation that makes the terminal feel alive.
+- **Atmospheric Audio**: Uses `rodio` to dynamically synthesize pentatonic wind chimes, hopeful arpeggios, and soft UI blips depending on your actions.
+- **Local Library**: Fully integrated offline downloading. Read offline, track your read history, and bookmark series in your library backed by SQLite.
+- **Smart Image Scaling**: "Width" mode seamlessly centers and maps images to the screen width, while "Fit" mode perfectly shrinks full pages to stay in bounds, bypassing alignment issues.
 
-To run this application, you must use a terminal emulator that supports the **Kitty Graphics Protocol**.
-Highly recommended options:
-- [Ghostty](https://github.com/ghostty-org/ghostty)
-- [Kitty](https://sw.kovidgoyal.net/kitty/)
+## ⚙️ Installation
 
-You will also need [Rust and Cargo](https://rustup.rs/) installed to build the project.
+1. Ensure you have Rust installed (`cargo`).
+2. You will need a terminal emulator that supports advanced graphics (like Kitty or WezTerm, though standard ones will fall back to half-blocks).
+3. **Fonts**: Since this is a TUI app, to fully enjoy the anime aesthetic, configure your terminal to use a Japanese Nerd Font (e.g., `Sazanami`, `Cozette`, or `FiraCode`).
+4. Clone the repository and build:
+   ```bash
+   cargo build --release
+   ```
+5. Run the application:
+   ```bash
+   cargo run
+   ```
+   Or use the included Makefile: `make run`
 
-## Installation & Running
+## 🛠️ Configuration
 
-1. Clone the repository:
-```bash
-git clone https://github.com/yourusername/komical.git
-cd komical
-```
+When you first launch the app, a `komical.toml` file will automatically be generated in the root directory. You can tweak it to change the application's behavior:
 
-2. Build and run the project:
-```bash
-cargo run --release
-```
-
-## Configuration
-
-On first run, Komical will generate a `komical.toml` file in the directory it was launched from.
 ```toml
-base_path = "."
-fit_to_width = true
-throttle_ms = 10
-preload_ahead = 5
+concurrent_downloads = 3       # How many pages to precache at once
+throttle_ms = 50              # Delay between API requests to prevent rate-limiting
+view_mode = "width"           # Set to "width" or "fit"
 ```
-- `base_path`: Directory where `downloads/` folder and `komical.db` will be stored.
-- `fit_to_width`: Slices ultra-tall webtoon pages into readable chunks.
-- `throttle_ms`: API delay to prevent rate-limiting. Lower = faster loading.
 
-## Shortcuts & Keymaps
+The database (`komical.db`) and downloads directory (`downloads/`) will also be created automatically where the binary is run.
 
-Komical is designed to be fully keyboard-driven.
+## 🎮 Controls
 
-### Global Tabs
-| Key | Action |
-| --- | --- |
-| `1`, `2`, `3` | Switch between Library, Search, and Settings tabs |
-| `/` | Focus the search bar (Press Esc to cancel) |
-| `q` / `Esc` | Go Back or Quit |
+### Global Navigation
+- `[1]`, `[2]`, `[3]` - Switch between Library, Search, and Settings tabs.
+- `[j]` / `[k]` or `Up/Down Arrows` - Scroll through lists.
+- `[q]` - Go back / Exit current screen.
 
-### Navigation & Actions
-| Key | Action |
-| --- | --- |
-| `j` / `k` (or Up/Down) | Scroll lists (Manga, Chapters, Search Results) |
-| `Left` / `Right` | Switch between Bookmarks and Downloads lists in the Library Tab |
-| `Enter` | Select Item or Start Reading |
-| `b` | Bookmark or un-bookmark a Manga (in Manga Details) |
-| `d` | Download selected chapter (in Manga Details) |
-| `v` | Start/Stop Visual Selection (for bulk actions) |
-| `m` | Mark chapter(s) as Read/Unread |
-| `M` (Shift+M) | Mark chapter and ALL PREVIOUS as Read |
-| `X` (Shift+X) | Delete a Download (in Downloads list) |
+### Search Tab
+- `[i]` - Enter text input mode.
+- `[Enter]` - Search.
+- `[Esc]` - Exit input mode.
+- `[v]` - Select a manga and view details.
 
-### Reader Mode
-| Key | Action |
-| --- | --- |
-| `Space` / `→` | Next Page |
-| `←` | Previous Page |
-| `f` | Toggle Fit (Width/Height) |
-| `q` / `Esc` | Back to Manga Details |
+### Manga Details / Library
+- `[b]` - Add/Remove from Bookmarks.
+- `[d]` - Download a chapter for offline reading.
+- `[m]` - Mark a chapter as Read.
+- `[Enter]` - Open the Chapter Reader.
+
+### Reader Screen
+- `[Space]` - Scroll down intelligently. At the very bottom, it automatically loads the next page.
+- `[Right Arrow]` - Force next page.
+- `[Left Arrow]` - Force previous page.
+- `[f]` - Toggle between `width` (normal) and `fit` view modes.
+- `[+]` / `[-]` - Zoom in and out.
+- `[q]` - Return to chapter list.
 
 ---
-*Inspired by manga-tui, but powered by the Kitty Protocol for high-fidelity images.*
+
+*Enjoy your reading!*
