@@ -1,4 +1,6 @@
 base_path = "."
-fit_to_width = true
-throttle_ms = 50
+view_mode = "fit"
+throttle_ms = 10
 preload_ahead = 5
+concurrent_downloads = 4
+network_timeout_secs = 15

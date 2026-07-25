@@ -3,7 +3,8 @@ use crate::config::KomicalConfig;
 use crate::db::Bookmark;
 use tokio::sync::mpsc;
 use ratatui_image::protocol::StatefulProtocol;
-use std::collections::HashMap;
+use ratatui_image::picker::Picker;
+
 use ratatui::widgets::ListState;
 use std::collections::HashSet;
 
@@ -31,7 +32,8 @@ pub enum Action {
     LoadReadHistory(String), // manga_id
     DownloadChapter(String, String, String), // manga_title, chapter_num, chapter_id
     LoadReader(String, String, String), // manga_title, chapter_title, chapter_id
-    PreloadPages(Vec<String>, bool), // urls to download, fit_to_width
+    LoadPageImage(String), // local file path
+    PreloadPages(Vec<String>), // urls to download to temp files
     LoadMangaDetails(String), // manga_id from library
     DeleteDownload(String, String), // manga_title, chapter_title
     LoadDownloads, // Scan local downloads folder
@@ -48,8 +50,10 @@ pub enum AppEvent {
     DownloadError(String),
     ReaderPagesLoaded(Vec<String>), // urls
     DownloadsLoaded(Vec<String>), // list of downloaded paths
-    PagePreloaded(String, Vec<Vec<u8>>),
+    PagePreloaded(String, String), // remote url -> local temp file path
+    PageImageLoaded(image::DynamicImage),
     MangaDetailsLoaded(MangaData),
+    Tick,
 }
 
 pub struct App {
@@ -62,6 +66,9 @@ pub struct App {
     pub is_searching: bool,
     pub action_tx: mpsc::Sender<Action>,
     pub image_state: Option<StatefulProtocol>,
+    pub cover_width: Option<u32>,
+    pub cover_height: Option<u32>,
+    pub picker: Picker,
     pub search_list_state: ListState,
     pub library_list_state: ListState,
     
@@ -81,14 +88,16 @@ pub struct App {
     // Reader state
     pub reader_pages: Vec<String>,
     pub current_page: usize,
-    pub reader_image_state: Option<StatefulProtocol>,
     pub reader_loading: bool,
-    pub page_cache: HashMap<String, Vec<u8>>,
-    pub fit_to_width: bool,
+    pub reader_image: Option<image::DynamicImage>,
+    pub reader_scroll_y: u32,
+    pub reader_zoom: f32,
     pub popup_message: Option<String>,
+    pub popup_timeout: Option<u64>,
     pub main_tab: usize,
     pub base_path: String,
     pub config: KomicalConfig,
+    pub tick_count: u64,
 }
 
 impl App {
@@ -104,20 +113,25 @@ impl App {
             is_searching: false,
             action_tx,
             image_state: None,
+            cover_width: None,
+            cover_height: None,
+            picker: Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks()),
             search_list_state: ListState::default(),
             library_list_state: ListState::default(),
             selected_manga: None,
             chapters: Vec::new(),
             chapter_list_state: ListState::default(),
+            tick_count: 0,
             read_chapters: HashSet::new(),
             download_status: None,
             reader_pages: Vec::new(),
             current_page: 0,
-            reader_image_state: None,
             reader_loading: false,
-            page_cache: HashMap::new(),
-            fit_to_width: config.fit_to_width,
+            reader_image: None,
+            reader_scroll_y: 0,
+            reader_zoom: 1.0,
             popup_message: None,
+            popup_timeout: None,
             main_tab: 0,
             base_path: config.base_path.clone(),
             downloaded_chapters: HashSet::new(),

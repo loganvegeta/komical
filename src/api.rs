@@ -26,8 +26,16 @@ pub struct MangapillClient {
 
 impl MangapillClient {
     pub fn new() -> Self {
+        let config = crate::config::KomicalConfig::load();
+        let timeout = std::time::Duration::from_secs(config.network_timeout_secs);
         let client = Client::builder()
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            .connect_timeout(timeout)
+            .timeout(timeout)
+            .gzip(true)
+            .brotli(true)
+            .tcp_keepalive(std::time::Duration::from_secs(60))
+            .pool_max_idle_per_host(10)
             .build()
             .unwrap_or_else(|_| Client::new());
         Self { client }
@@ -149,6 +157,7 @@ impl MangapillClient {
         }, results))
     }
 
+    #[allow(dead_code)]
     pub async fn get_chapters(&self, manga_id: &str) -> Result<Vec<ChapterData>, Box<dyn Error + Send + Sync>> {
         let url = format!("https://mangapill.com/manga/{}", manga_id);
         let html = self.client.get(&url).send().await?.text().await?;

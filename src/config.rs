@@ -7,21 +7,25 @@ const CONFIG_FILENAME: &str = "komical.toml";
 pub struct KomicalConfig {
     /// Base directory for downloads and database (default: ".")
     pub base_path: String,
-    /// Whether to slice tall images to fit terminal width (default: true)
-    pub fit_to_width: bool,
-    /// Delay in ms between API requests to avoid rate limiting (default: 50)
+    pub view_mode: String,
+    /// Delay in ms between API requests to avoid rate limiting (default: 10)
     pub throttle_ms: u64,
-    /// Number of pages to preload ahead of current page (default: 5)
     pub preload_ahead: usize,
+    /// Number of concurrent downloads (default: 4)
+    pub concurrent_downloads: usize,
+    /// Network timeout in seconds (default: 15)
+    pub network_timeout_secs: u64,
 }
 
 impl Default for KomicalConfig {
     fn default() -> Self {
         Self {
             base_path: ".".to_string(),
-            fit_to_width: true,
+            view_mode: "fit".to_string(),
             throttle_ms: 10,
             preload_ahead: 5,
+            concurrent_downloads: 4,
+            network_timeout_secs: 15,
         }
     }
 }
