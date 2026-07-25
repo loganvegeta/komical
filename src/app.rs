@@ -30,8 +30,10 @@ pub enum Action {
     LoadReadHistory(String), // manga_id
     DownloadChapter(String, String, String), // manga_title, chapter_num, chapter_id
     LoadReader(String, String, String), // manga_title, chapter_title, chapter_id
-    PreloadPages(Vec<String>), // urls to download
+    PreloadPages(Vec<String>, bool), // urls to download, fit_to_width
     LoadMangaDetails(String), // manga_id from library
+    DeleteDownload(String, String), // manga_title, chapter_title
+    LoadDownloads, // Scan local downloads folder
 }
 
 pub enum AppEvent {
@@ -41,9 +43,10 @@ pub enum AppEvent {
     ChaptersLoaded(Vec<ChapterData>),
     ReadHistoryLoaded(HashSet<String>),
     DownloadProgress(usize, usize), // completed, total
-    DownloadComplete,
+    DownloadComplete(String, String), // manga_title, chapter_title
     DownloadError(String),
     ReaderPagesLoaded(Vec<String>), // urls
+    DownloadsLoaded(Vec<String>), // list of downloaded paths
     PagePreloaded(String, Vec<Vec<u8>>),
     MangaDetailsLoaded(MangaData),
 }
@@ -70,12 +73,18 @@ pub struct App {
     pub download_status: Option<String>,
     pub visual_selection_start: Option<usize>,
 
+    // Downloads Tab State
+    pub downloads_list_state: ListState,
+    pub downloaded_files: Vec<String>,
+
     // Reader state
     pub reader_pages: Vec<String>,
     pub current_page: usize,
     pub reader_image_state: Option<StatefulProtocol>,
     pub reader_loading: bool,
     pub page_cache: HashMap<String, Vec<u8>>,
+    pub fit_to_width: bool,
+    pub popup_message: Option<String>,
     pub main_tab: usize,
     pub base_path: String,
 }
@@ -104,10 +113,14 @@ impl App {
             reader_image_state: None,
             reader_loading: false,
             page_cache: HashMap::new(),
+            fit_to_width: true,
+            popup_message: None,
             main_tab: 0,
             base_path: std::env::var("KOMICAL_BASE_PATH").unwrap_or_else(|_| ".".to_string()),
             downloaded_chapters: HashSet::new(),
             visual_selection_start: None,
+            downloads_list_state: ListState::default(),
+            downloaded_files: Vec::new(),
         }
     }
     

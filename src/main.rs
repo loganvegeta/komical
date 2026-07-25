@@ -1,5 +1,5 @@
 use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode},
+    event::{DisableMouseCapture, EnableMouseCapture, Event, KeyCode},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -126,10 +126,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                         let _ = tx_inner.send(AppEvent::DownloadProgress(c, total)).await;
                                     }
                                 }));
+                                tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
                             }
                             
                             futures::future::join_all(handles).await;
-                            let _ = tx.send(AppEvent::DownloadComplete).await;
+                            let _ = tx.send(AppEvent::DownloadComplete(manga_title, chapter_num)).await;
                         } else {
                             let _ = tx.send(AppEvent::DownloadError("Failed to fetch chapter pages".to_string())).await;
                         }
@@ -168,7 +169,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         let _ = event_tx_clone.send(AppEvent::ReaderPagesLoaded(urls)).await;
                     }
                 }
-                Action::PreloadPages(urls) => {
+                Action::PreloadPages(urls, fit_to_width) => {
                     let tx = event_tx_clone.clone();
                     let client_clone = client.clone();
                     tokio::spawn(async move {
@@ -188,8 +189,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                         let height = dyn_img.height();
                                         let mut resulting_images = Vec::new();
 
-                                        let num_chunks = (height as f32 / (width as f32 * 1.1)).ceil() as u32;
-                                        let num_chunks = std::cmp::max(1, num_chunks);
+                                        let num_chunks = if fit_to_width {
+                                            let chunks = (height as f32 / (width as f32 * 1.1)).ceil() as u32;
+                                            std::cmp::max(1, chunks)
+                                        } else {
+                                            1
+                                        };
                                         
                                         if num_chunks > 1 {
                                             let chunk_height = height / num_chunks;
@@ -207,9 +212,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                         
                                         let _ = tx_clone.blocking_send(AppEvent::PagePreloaded(url_clone, resulting_images));
                                     } else {
-                                        let _ = tx_clone.blocking_send(AppEvent::PagePreloaded(url_clone, vec![bytes]));
+                                        let _ = tx_clone.blocking_send(AppEvent::PagePreloaded(url_clone, vec![bytes.to_vec()]));
                                     }
                                 });
+                            }
+                            if !url.starts_with("/") {
+                                tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
                             }
                         }
                     });
@@ -222,6 +230,40 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             let _ = tx.send(AppEvent::MangaDetailsLoaded(manga)).await;
                             let _ = tx.send(AppEvent::ChaptersLoaded(chapters)).await;
                         }
+                    });
+                }
+                Action::DeleteDownload(manga_title, chapter_num) => {
+                    let base_path = std::env::var("KOMICAL_BASE_PATH").unwrap_or_else(|_| ".".to_string());
+                    let dir = std::path::PathBuf::from(base_path)
+                        .join("downloads")
+                        .join(&manga_title)
+                        .join(&chapter_num);
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
+                Action::LoadDownloads => {
+                    let tx = event_tx_clone.clone();
+                    tokio::spawn(async move {
+                        let base_path = std::env::var("KOMICAL_BASE_PATH").unwrap_or_else(|_| ".".to_string());
+                        let downloads_dir = std::path::PathBuf::from(base_path).join("downloads");
+                        let mut downloads = Vec::new();
+                        if let Ok(entries) = std::fs::read_dir(downloads_dir) {
+                            for entry in entries.flatten() {
+                                if entry.path().is_dir() {
+                                    if let Some(manga_title) = entry.file_name().to_str() {
+                                        if let Ok(chapter_entries) = std::fs::read_dir(entry.path()) {
+                                            for chapter_entry in chapter_entries.flatten() {
+                                                if chapter_entry.path().is_dir() {
+                                                    if let Some(chapter_num) = chapter_entry.file_name().to_str() {
+                                                        downloads.push(format!("{} - {}", manga_title, chapter_num));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let _ = tx.send(AppEvent::DownloadsLoaded(downloads)).await;
                     });
                 }
             }
@@ -281,6 +323,10 @@ where
                                 KeyCode::Char('1') => app.main_tab = 0,
                                 KeyCode::Char('2') => app.main_tab = 1,
                                 KeyCode::Char('3') => app.main_tab = 2,
+                                KeyCode::Char('4') => {
+                                    app.main_tab = 3;
+                                    let _ = app.action_tx.send(Action::LoadDownloads).await;
+                                }
                                 KeyCode::Char('j') | KeyCode::Down => {
                                     if app.main_tab == 1 {
                                         app.next_search_result();
@@ -290,6 +336,12 @@ where
                                             None => 0,
                                         };
                                         app.library_list_state.select(Some(i));
+                                    } else if app.main_tab == 3 {
+                                        let i = match app.downloads_list_state.selected() {
+                                            Some(i) => if i >= app.downloaded_files.len().saturating_sub(1) { i } else { i + 1 },
+                                            None => 0,
+                                        };
+                                        app.downloads_list_state.select(Some(i));
                                     }
                                 }
                                 KeyCode::Char('k') | KeyCode::Up => {
@@ -301,6 +353,12 @@ where
                                             None => 0,
                                         };
                                         app.library_list_state.select(Some(i));
+                                    } else if app.main_tab == 3 {
+                                        let i = match app.downloads_list_state.selected() {
+                                            Some(i) => if i == 0 { 0 } else { i - 1 },
+                                            None => 0,
+                                        };
+                                        app.downloads_list_state.select(Some(i));
                                     }
                                 }
                                 KeyCode::Char('b') => {
@@ -308,6 +366,19 @@ where
                                         if let Some(i) = app.search_list_state.selected() {
                                             if let Some(manga) = app.search_results.get(i) {
                                                 let _ = app.action_tx.send(Action::BookmarkManga(manga.id.clone(), manga.title.clone())).await;
+                                            }
+                                        }
+                                    }
+                                }
+                                KeyCode::Char('X') => {
+                                    if app.main_tab == 3 {
+                                        if let Some(i) = app.downloads_list_state.selected() {
+                                            if let Some(file) = app.downloaded_files.get(i) {
+                                                let parts: Vec<&str> = file.split(" - ").collect();
+                                                if parts.len() == 2 {
+                                                    let _ = app.action_tx.send(Action::DeleteDownload(parts[0].to_string(), parts[1].to_string())).await;
+                                                    let _ = app.action_tx.send(Action::LoadDownloads).await;
+                                                }
                                             }
                                         }
                                     }
@@ -329,6 +400,20 @@ where
                                                 app.current_screen = CurrentScreen::MangaDetails;
                                                 app.image_state = None;
                                                 let _ = app.action_tx.send(Action::LoadMangaDetails(b.manga_id.clone())).await;
+                                            }
+                                        }
+                                    } else if app.main_tab == 3 {
+                                        // Downloads selection
+                                        if let Some(i) = app.downloads_list_state.selected() {
+                                            if let Some(file) = app.downloaded_files.get(i) {
+                                                let parts: Vec<&str> = file.split(" - ").collect();
+                                                if parts.len() == 2 {
+                                                    app.current_screen = CurrentScreen::Reader;
+                                                    app.reader_loading = true;
+                                                    app.reader_image_state = None;
+                                                    app.page_cache.clear();
+                                                    let _ = app.action_tx.send(Action::LoadReader(parts[0].to_string(), parts[1].to_string(), "".to_string())).await;
+                                                }
                                             }
                                         }
                                     } else if app.main_tab == 1 {
@@ -367,7 +452,12 @@ where
                                 _ => {}
                             },
                         },
-                        CurrentScreen::MangaDetails => match key.code {
+                        CurrentScreen::MangaDetails => {
+                            if app.popup_message.is_some() {
+                                app.popup_message = None;
+                                continue;
+                            }
+                            match key.code {
                             KeyCode::Char('q') => {
                                 app.current_screen = CurrentScreen::Main;
                                 app.active_pane = 2;
@@ -514,6 +604,7 @@ where
                                 }
                             }
                             _ => {}
+                            }
                         },
                         CurrentScreen::Reader => match key.code {
                             KeyCode::Char('q') | KeyCode::Esc => {
@@ -538,7 +629,7 @@ where
                                                 }
                                             }
                                             if !to_preload.is_empty() {
-                                                let _ = app.action_tx.send(Action::PreloadPages(to_preload)).await;
+                                                let _ = app.action_tx.send(Action::PreloadPages(to_preload, app.fit_to_width)).await;
                                             }
                                         } else {
                                             app.reader_loading = true;
@@ -553,22 +644,36 @@ where
                                                 }
                                             }
                                             if !to_preload.is_empty() {
-                                                let _ = app.action_tx.send(Action::PreloadPages(to_preload)).await;
+                                                let _ = app.action_tx.send(Action::PreloadPages(to_preload, app.fit_to_width)).await;
                                             }
                                         }
                                     } else {
-                                        // Next chapter (previous in desc sort)
-                                        app.previous_chapter();
+                                        // End of Chapter
                                         if let Some(i) = app.chapter_list_state.selected() {
                                             if let Some(chapter) = app.chapters.get(i) {
-                                                app.reader_loading = true;
-                                                app.reader_image_state = None;
                                                 if let Some(manga) = &app.selected_manga {
-                                                    let _ = app.action_tx.send(Action::LoadReader(manga.title.clone(), chapter.title.clone(), chapter.id.clone())).await;
+                                                    let _ = app.action_tx.send(Action::ToggleChapterRead(manga.id.clone(), chapter.id.clone(), true)).await;
                                                 }
                                             }
                                         }
+                                        app.popup_message = Some("End of Chapter!".to_string());
+                                        app.current_screen = CurrentScreen::MangaDetails;
+                                        app.active_pane = 2;
                                     }
+                                }
+                            }
+                            KeyCode::Char('f') => {
+                                app.fit_to_width = !app.fit_to_width;
+                                app.page_cache.clear();
+                                app.reader_image_state = None;
+                                app.reader_loading = true;
+                                let mut to_preload = Vec::new();
+                                let end = std::cmp::min(app.current_page + 5, app.reader_pages.len());
+                                for i in app.current_page..end {
+                                    to_preload.push(app.reader_pages[i].clone());
+                                }
+                                if !to_preload.is_empty() {
+                                    let _ = app.action_tx.send(Action::PreloadPages(to_preload, app.fit_to_width)).await;
                                 }
                             }
                             KeyCode::Left => {
@@ -593,7 +698,7 @@ where
                                                     }
                                                 }
                                                 if !to_preload.is_empty() {
-                                                    let _ = app.action_tx.send(Action::PreloadPages(to_preload)).await;
+                                                    let _ = app.action_tx.send(Action::PreloadPages(to_preload, app.fit_to_width)).await;
                                                 }
                                             }
                                 }
@@ -633,11 +738,15 @@ where
                     AppEvent::DownloadProgress(completed, total) => {
                         app.download_status = Some(format!("Downloading... ({}/{})", completed, total));
                     }
-                    AppEvent::DownloadComplete => {
+                    AppEvent::DownloadComplete(_manga_title, chapter_title) => {
+                        app.downloaded_chapters.insert(chapter_title);
                         app.download_status = Some("Download Complete!".to_string());
                     }
                     AppEvent::DownloadError(err) => {
                         app.download_status = Some(format!("Error: {}", err));
+                    }
+                    AppEvent::DownloadsLoaded(downloads) => {
+                        app.downloaded_files = downloads;
                     }
                     AppEvent::ReaderPagesLoaded(urls) => {
                         app.reader_pages = urls;
@@ -653,7 +762,7 @@ where
                                 }
                             }
                             if !to_preload.is_empty() {
-                                let _ = app.action_tx.send(Action::PreloadPages(to_preload)).await;
+                                let _ = app.action_tx.send(Action::PreloadPages(to_preload, app.fit_to_width)).await;
                             }
                         } else {
                             app.reader_loading = false;

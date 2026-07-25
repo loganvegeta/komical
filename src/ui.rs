@@ -2,13 +2,15 @@ use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Color, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Paragraph},
+    widgets::{Block, Borders, Paragraph, Clear},
     Frame,
 };
 use crate::app::{App, CurrentScreen};
 use ratatui_image::StatefulImage;
 
 pub fn render(frame: &mut Frame, app: &mut App) {
+    let background = Block::default().style(Style::default().bg(Color::Black).fg(Color::Gray));
+    frame.render_widget(background, frame.area());
     match app.current_screen {
         CurrentScreen::Main => render_main_screen(frame, app),
         CurrentScreen::MangaDetails => render_manga_details_screen(frame, app),
@@ -29,12 +31,12 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         ])
         .split(frame.area());
 
-    let titles = vec![" [1] Library ", " [2] Search ", " [3] Settings "]
+    let titles = vec![" [1] Library ", " [2] Search ", " [3] Settings ", " [4] Downloads "]
         .into_iter()
         .map(|t| Line::from(Span::styled(t, Style::default().fg(Color::White))))
         .collect::<Vec<_>>();
     let tabs = ratatui::widgets::Tabs::new(titles)
-        .block(Block::default().borders(Borders::ALL).title(" Komical v1.0.0 "))
+        .block(Block::default().borders(Borders::ALL).title(" Komical v1.0.0 ").border_style(Style::default().fg(Color::DarkGray)))
         .select(app.main_tab)
         .highlight_style(Style::default().fg(Color::Yellow).add_modifier(ratatui::style::Modifier::BOLD));
     frame.render_widget(tabs, chunks[0]);
@@ -79,6 +81,19 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         let menu = ratatui::widgets::List::new(library_items).block(library_block)
             .highlight_style(Style::default().fg(Color::Black).bg(Color::White).add_modifier(ratatui::style::Modifier::BOLD));
         frame.render_stateful_widget(menu, chunks[2], &mut app.library_list_state);
+    } else if app.main_tab == 3 {
+        let downloads_block = Block::default().borders(Borders::ALL).title(" Offline Downloads ");
+        let mut download_items = vec![];
+        if app.downloaded_files.is_empty() {
+            download_items.push(ratatui::widgets::ListItem::new("No downloaded chapters found. Press 'd' on a chapter to download it!"));
+        } else {
+            for file in &app.downloaded_files {
+                download_items.push(ratatui::widgets::ListItem::new(format!("💾 {}", file)));
+            }
+        }
+        let menu = ratatui::widgets::List::new(download_items).block(downloads_block)
+            .highlight_style(Style::default().fg(Color::Black).bg(Color::White).add_modifier(ratatui::style::Modifier::BOLD));
+        frame.render_stateful_widget(menu, chunks[2], &mut app.downloads_list_state);
     } else {
         let settings_block = Block::default().borders(Borders::ALL).title(" Settings ");
         
@@ -100,6 +115,8 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
             Row::new(vec!["[Left]", "Previous Page (in Reader)"]),
             Row::new(vec!["[g] / [G]", "Jump to Top / Bottom of List"]),
             Row::new(vec!["[PageUp] / [PageDown]", "Fast Scroll"]),
+            Row::new(vec!["[f]", "Toggle Image Slicing (Fit-to-Width vs Original)"]),
+            Row::new(vec!["[X] (Shift+X)", "Delete Download (in Downloads Tab)"]),
             Row::new(vec!["[A]", "Mark ALL Chapters as Read"]),
             Row::new(vec!["[q] / [Esc]", "Go Back or Quit"]),
         ];
@@ -125,7 +142,7 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
     let footer_text = if app.input_mode == crate::app::InputMode::Editing {
         "[Enter] Search  [Esc] Cancel"
     } else {
-        "[1/2/3] Tabs  [/] Search  [↑/↓] Nav  [Enter] View Details  [b] Bookmark  [q] Quit"
+        "[1/2/3/4] Tabs  [/] Search  [↑/↓] Nav  [Enter] View  [b] Bookmark  [q] Quit"
     };
     let footer = Paragraph::new(footer_text).block(footer_block);
     frame.render_widget(footer, chunks[3]);
@@ -246,6 +263,37 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
     let footer = Paragraph::new(footer_text)
         .block(footer_block);
     frame.render_widget(footer, chunks[2]);
+
+    if let Some(msg) = &app.popup_message {
+        let popup_area = centered_rect(60, 20, frame.area());
+        frame.render_widget(Clear, popup_area);
+        let popup_block = Block::default().borders(Borders::ALL).title(" Notification ");
+        let popup_text = Paragraph::new(format!("\n\n   {}", msg))
+            .block(popup_block)
+            .alignment(ratatui::layout::Alignment::Center);
+        frame.render_widget(popup_text, popup_area);
+    }
+}
+
+// Helper function to render a centered rectangle for popups
+fn centered_rect(percent_x: u16, percent_y: u16, r: ratatui::layout::Rect) -> ratatui::layout::Rect {
+    let popup_layout = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(percent_y),
+            Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(r);
+
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(popup_layout[1])[1]
 }
 
 fn render_reader_screen(frame: &mut Frame, app: &mut App) {
