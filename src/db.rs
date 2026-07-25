@@ -1,5 +1,5 @@
 use rusqlite::{params, Connection, Result};
-use std::path::PathBuf;
+use crate::config::KomicalConfig;
 
 #[derive(Debug, Clone)]
 pub struct Bookmark {
@@ -13,8 +13,8 @@ pub struct DbClient {
 
 impl DbClient {
     pub fn new() -> Result<Self> {
-        let base_path = std::env::var("KOMICAL_BASE_PATH").unwrap_or_else(|_| ".".to_string());
-        let db_path = PathBuf::from(base_path).join("komical.db");
+        let config = KomicalConfig::load();
+        let db_path = config.db_path();
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent).unwrap_or(());
         }

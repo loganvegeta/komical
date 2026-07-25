@@ -1,4 +1,5 @@
 use crate::api::{MangaData, ChapterData};
+use crate::config::KomicalConfig;
 use crate::db::Bookmark;
 use tokio::sync::mpsc;
 use ratatui_image::protocol::StatefulProtocol;
@@ -87,10 +88,12 @@ pub struct App {
     pub popup_message: Option<String>,
     pub main_tab: usize,
     pub base_path: String,
+    pub config: KomicalConfig,
 }
 
 impl App {
     pub fn new(action_tx: mpsc::Sender<Action>) -> Self {
+        let config = KomicalConfig::load();
         Self {
             current_screen: CurrentScreen::Main,
             input_mode: InputMode::Normal,
@@ -113,14 +116,15 @@ impl App {
             reader_image_state: None,
             reader_loading: false,
             page_cache: HashMap::new(),
-            fit_to_width: true,
+            fit_to_width: config.fit_to_width,
             popup_message: None,
             main_tab: 0,
-            base_path: std::env::var("KOMICAL_BASE_PATH").unwrap_or_else(|_| ".".to_string()),
+            base_path: config.base_path.clone(),
             downloaded_chapters: HashSet::new(),
             visual_selection_start: None,
             downloads_list_state: ListState::default(),
             downloaded_files: Vec::new(),
+            config,
         }
     }
     

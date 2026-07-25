@@ -18,6 +18,7 @@ mod app;
 mod ui;
 mod api;
 mod db;
+mod config;
 
 use app::{App, CurrentScreen, Action, AppEvent};
 use api::MangapillClient;
@@ -96,9 +97,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     
                     tokio::spawn(async move {
                         if let Ok(urls) = client_clone.get_chapter_pages(&chapter_id).await {
-                            let base_path = std::env::var("KOMICAL_BASE_PATH").unwrap_or_else(|_| ".".to_string());
-                            let download_dir = std::path::PathBuf::from(base_path)
-                                .join("downloads")
+                            let config = config::KomicalConfig::load();
+                            let download_dir = config.downloads_dir()
                                 .join(&manga_title)
                                 .join(&chapter_num);
                                 
@@ -137,19 +137,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     });
                 }
                 Action::LoadReader(manga_title, chapter_num, chapter_id) => {
-                    let base_path = std::env::var("KOMICAL_BASE_PATH").unwrap_or_else(|_| {
-                        let p = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-                        p.join(".komical").to_string_lossy().into_owned()
-                    });
-                    
-                    let download_dir = std::path::PathBuf::from(base_path)
-                        .join("downloads")
+                    let config = config::KomicalConfig::load();
+                    let download_dir = config.downloads_dir()
                         .join(&manga_title)
                         .join(&chapter_num);
                         
                     if download_dir.exists() && download_dir.is_dir() {
                         let mut local_urls = Vec::new();
-                        if let Ok(entries) = std::fs::read_dir(download_dir) {
+                        if let Ok(entries) = std::fs::read_dir(&download_dir) {
                             for entry in entries.filter_map(|e| e.ok()) {
                                 if entry.path().is_file() {
                                     if let Some(path_str) = entry.path().to_str() {
@@ -165,8 +160,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
 
-                    if let Ok(urls) = client.get_chapter_pages(&chapter_id).await {
-                        let _ = event_tx_clone.send(AppEvent::ReaderPagesLoaded(urls)).await;
+                    if !chapter_id.is_empty() {
+                        if let Ok(urls) = client.get_chapter_pages(&chapter_id).await {
+                            let _ = event_tx_clone.send(AppEvent::ReaderPagesLoaded(urls)).await;
+                        }
                     }
                 }
                 Action::PreloadPages(urls, fit_to_width) => {
@@ -233,9 +230,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     });
                 }
                 Action::DeleteDownload(manga_title, chapter_num) => {
-                    let base_path = std::env::var("KOMICAL_BASE_PATH").unwrap_or_else(|_| ".".to_string());
-                    let dir = std::path::PathBuf::from(base_path)
-                        .join("downloads")
+                    let config = config::KomicalConfig::load();
+                    let dir = config.downloads_dir()
                         .join(&manga_title)
                         .join(&chapter_num);
                     let _ = std::fs::remove_dir_all(&dir);
@@ -243,8 +239,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 Action::LoadDownloads => {
                     let tx = event_tx_clone.clone();
                     tokio::spawn(async move {
-                        let base_path = std::env::var("KOMICAL_BASE_PATH").unwrap_or_else(|_| ".".to_string());
-                        let downloads_dir = std::path::PathBuf::from(base_path).join("downloads");
+                        let config = config::KomicalConfig::load();
+                        let downloads_dir = config.downloads_dir();
                         let mut downloads = Vec::new();
                         if let Ok(entries) = std::fs::read_dir(downloads_dir) {
                             for entry in entries.flatten() {
@@ -664,6 +660,8 @@ where
                             }
                             KeyCode::Char('f') => {
                                 app.fit_to_width = !app.fit_to_width;
+                                app.config.fit_to_width = app.fit_to_width;
+                                let _ = app.config.save();
                                 app.page_cache.clear();
                                 app.reader_image_state = None;
                                 app.reader_loading = true;
