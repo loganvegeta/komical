@@ -109,13 +109,18 @@ pub struct App {
     pub base_path: String,
     pub config: KomicalConfig,
     pub tick_count: u64,
-    pub processed_image_cache: Option<(u16, u16, u32, f32, String, StatefulProtocol)>,
+    pub processed_image_cache: Option<(u16, u16, u32, f32, String, bool, StatefulProtocol)>,
     pub search_filter: String,
     pub settings_images: Vec<image::DynamicImage>,
     pub settings_image_cache: Option<(u16, u16, Vec<StatefulProtocol>)>,
     pub filter_popup_open: bool,
     pub filter_popup_selected: usize,
     pub particles: Vec<Particle>,
+    pub zen_mode: bool,
+    pub night_mode: bool,
+    pub offline_mode: bool,
+    pub glitch_mode: bool,
+    pub pet_level: u32,
 }
 
 impl App {
@@ -172,6 +177,11 @@ impl App {
                 char: if i % 2 == 0 { '✿' } else { '🌸' },
                 phase: (i as f32) * 0.5,
             }).collect(),
+            zen_mode: false,
+            night_mode: false,
+            offline_mode: false,
+            glitch_mode: false,
+            pet_level: 1,
         }
     }
     

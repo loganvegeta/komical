@@ -386,7 +386,13 @@ where
                                             app.search_filter = filters[app.filter_popup_selected].to_string();
                                             app.is_searching = true;
                                             app.search_results.clear();
-                                            let _ = app.action_tx.try_send(Action::Search(app.search_query.clone(), app.search_filter.clone()));
+                                            if app.offline_mode {
+                                                app.is_searching = false;
+                                                app.popup_message = Some("Offline Mode is active".to_string());
+                                                app.popup_timeout = Some(60);
+                                            } else {
+                                                let _ = app.action_tx.try_send(Action::Search(app.search_query.clone(), app.search_filter.clone()));
+                                            }
                                         }
                                         KeyCode::Esc | KeyCode::Char('f') | KeyCode::Char('q') => {
                                             app.filter_popup_open = false;
@@ -560,7 +566,13 @@ where
                                         app.is_searching = true;
                                         app.search_results.clear();
                                         app.search_list_state.select(None);
-                                        let _ = app.action_tx.send(Action::Search(app.search_query.clone(), app.search_filter.clone())).await;
+                                        if app.offline_mode {
+                                            app.is_searching = false;
+                                            app.popup_message = Some("Offline Mode is active".to_string());
+                                            app.popup_timeout = Some(60);
+                                        } else {
+                                            let _ = app.action_tx.send(Action::Search(app.search_query.clone(), app.search_filter.clone())).await;
+                                        }
                                     }
                                     app.input_mode = crate::app::InputMode::Normal;
                                     app.active_pane = 2; // Switch to results pane after searching
@@ -773,6 +785,21 @@ where
                                 app.reader_pages.clear();
                                 app.current_page = 0;
                                 app.reader_loading = false;
+                            }
+                            KeyCode::Char('z') => {
+                                app.zen_mode = !app.zen_mode;
+                                app.processed_image_cache = None;
+                            }
+                            KeyCode::Char('n') => {
+                                app.night_mode = !app.night_mode;
+                                app.processed_image_cache = None;
+                            }
+                            KeyCode::Char('g') => {
+                                app.glitch_mode = !app.glitch_mode;
+                                app.processed_image_cache = None;
+                            }
+                            KeyCode::Char('o') => {
+                                app.offline_mode = !app.offline_mode;
                             }
                             KeyCode::Char('1') => {
                                 app.current_screen = CurrentScreen::Main;

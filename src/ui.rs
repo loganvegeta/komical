@@ -34,6 +34,11 @@ fn get_highlight_bg(tick: u64) -> Color {
     Color::Rgb(30 + (20.0 * factor) as u8, 30 + (20.0 * factor) as u8, 40 + (20.0 * factor) as u8)
 }
 
+fn spinner(tick: u64) -> char {
+    let frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+    frames[(tick as usize / 2) % frames.len()]
+}
+
 fn dark_block(title: &str, tick: u64, offset: u64) -> Block<'_> {
     Block::default()
         .title(Line::from(Span::styled(
@@ -229,7 +234,7 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
     };
     
     if app.reader_loading {
-        footer_text = format!("{} | ⟳ LOADING READER... ", footer_text);
+        footer_text = format!("{} | {} LOADING READER... ", footer_text, spinner(app.tick_count));
     }
     let footer = Paragraph::new(footer_text)
         .style(Style::default().fg(FG_COLOR))
@@ -460,14 +465,18 @@ fn render_reader_screen(frame: &mut Frame, app: &mut App) {
         app.reader_zoom,
         app.config.view_mode
     );
-    let block = dark_block(&title, app.tick_count, 42);
+    let block = if app.zen_mode {
+        Block::default().style(Style::default().bg(BG_COLOR))
+    } else {
+        dark_block(&title, app.tick_count, 42)
+    };
     
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
     let current_image = app.reader_images.get(app.current_page).and_then(|x| x.as_ref());
     if app.reader_loading || current_image.is_none() {
-        let content = Paragraph::new("\n\n                [ LOADING PAGE... ]")
+        let content = Paragraph::new(format!("\n\n                [ {} LOADING PAGE... ]", spinner(app.tick_count)))
             .style(Style::default().fg(get_border_active(app.tick_count, 22)));
         frame.render_widget(content, inner);
         return;
@@ -560,6 +569,7 @@ fn render_reader_screen(frame: &mut Frame, app: &mut App) {
             crop_y as u32,
             app.reader_zoom,
             app.current_page.to_string(),
+            app.night_mode,
         );
 
         if app.processed_image_cache.is_none() || 
@@ -567,7 +577,8 @@ fn render_reader_screen(frame: &mut Frame, app: &mut App) {
            app.processed_image_cache.as_ref().unwrap().1 != cache_key.1 ||
            app.processed_image_cache.as_ref().unwrap().2 != cache_key.2 ||
            app.processed_image_cache.as_ref().unwrap().3 != cache_key.3 ||
-           app.processed_image_cache.as_ref().unwrap().4 != cache_key.4 {
+           app.processed_image_cache.as_ref().unwrap().4 != cache_key.4 ||
+           app.processed_image_cache.as_ref().unwrap().5 != cache_key.5 {
                
             // Crop the image
             let cropped = image::imageops::crop_imm(
@@ -589,7 +600,12 @@ fn render_reader_screen(frame: &mut Frame, app: &mut App) {
                 image::imageops::FilterType::Triangle
             );
 
-            let dyn_img = image::DynamicImage::ImageRgba8(resized);
+            let mut final_img = resized;
+            if app.night_mode {
+                image::imageops::colorops::brighten_in_place(&mut final_img, -60);
+            }
+
+            let dyn_img = image::DynamicImage::ImageRgba8(final_img);
             let image_state = app.picker.new_resize_protocol(dyn_img);
             
             app.processed_image_cache = Some((
@@ -598,13 +614,27 @@ fn render_reader_screen(frame: &mut Frame, app: &mut App) {
                 cache_key.2,
                 cache_key.3,
                 cache_key.4,
+                cache_key.5,
                 image_state
             ));
         }
 
         let image_widget = ratatui_image::StatefulImage::default();
         if let Some(ref mut cache) = app.processed_image_cache {
-            frame.render_stateful_widget(image_widget, centered_inner, &mut cache.5);
+            frame.render_stateful_widget(image_widget, centered_inner, &mut cache.6);
+        }
+        
+        if !app.zen_mode {
+            let progress = if app.reader_pages.is_empty() { 0.0 } else { (app.current_page as f64) / (app.reader_pages.len().saturating_sub(1).max(1) as f64) };
+            let gauge = ratatui::widgets::Gauge::default()
+                .block(Block::default().borders(Borders::NONE))
+                .gauge_style(Style::default().fg(Color::Rgb(100, 200, 200)).bg(Color::Rgb(30, 30, 30)))
+                .ratio(progress)
+                .label(format!("{:.0}%", progress * 100.0));
+            let mut gauge_area = area;
+            gauge_area.y = area.y + area.height.saturating_sub(1);
+            gauge_area.height = 1;
+            frame.render_widget(gauge, gauge_area);
         }
     }
 }
