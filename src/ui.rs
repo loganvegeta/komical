@@ -11,27 +11,30 @@ use ratatui_image::StatefulImage;
 // ═══════════════════════════════════════════════════════
 //  Anime Night Sky Theme — 夜の桜
 // ═══════════════════════════════════════════════════════
-const BG_COLOR: Color = Color::Rgb(12, 10, 28);        // Deep midnight indigo
-const FG_COLOR: Color = Color::Rgb(230, 220, 245);      // Soft lavender white
-const TITLE_COLOR: Color = Color::Rgb(255, 130, 180);   // Warm sakura pink
-const BORDER_INACTIVE: Color = Color::Rgb(55, 40, 80);  // Muted violet
+const BG_COLOR: Color = Color::Rgb(0, 0, 0);          // Pure black
+const FG_COLOR: Color = Color::Rgb(230, 230, 230);
+const TITLE_COLOR: Color = Color::Rgb(255, 255, 255);
+const BORDER_INACTIVE: Color = Color::Rgb(55, 55, 55);
 const ACCENT_GOLD: Color = Color::Rgb(255, 200, 100);   // Warm lantern gold
 
-fn get_border_active(tick: u64) -> Color {
-    let t = (tick % 80) as f32 / 80.0 * std::f32::consts::PI * 2.0;
-    let factor = (t.sin() + 1.0) / 2.0;
-    // Gently pulses between sakura pink and soft lavender
-    Color::Rgb(220 + (35.0 * factor) as u8, 100 + (60.0 * factor) as u8, 160 + (40.0 * factor) as u8)
+fn get_border_active(_tick: u64, offset: u64) -> Color {
+    let colors = [
+        (80, 100, 120),  // Muted Slate Gray
+        (60, 160, 160),  // Soft Teal
+        (100, 90, 140),  // Muted Indigo
+        (120, 130, 140), // Steel Gray
+    ];
+    let (r, g, b) = colors[(offset as usize) % colors.len()];
+    Color::Rgb(r, g, b)
 }
 
 fn get_highlight_bg(tick: u64) -> Color {
-    let t = (tick % 80) as f32 / 80.0 * std::f32::consts::PI * 2.0;
+    let t = (tick % 80) as f32 / 80.0 * 3.14159 * 2.0;
     let factor = (t.sin() + 1.0) / 2.0;
-    // Deep violet highlight that gently breathes
-    Color::Rgb(50 + (25.0 * factor) as u8, 25 + (15.0 * factor) as u8, 70 + (30.0 * factor) as u8)
+    Color::Rgb(30 + (20.0 * factor) as u8, 30 + (20.0 * factor) as u8, 40 + (20.0 * factor) as u8)
 }
 
-fn dark_block(title: &str) -> Block<'_> {
+fn dark_block(title: &str, tick: u64, offset: u64) -> Block<'_> {
     Block::default()
         .title(Line::from(Span::styled(
             format!(" {} ", title),
@@ -39,42 +42,13 @@ fn dark_block(title: &str) -> Block<'_> {
         )))
         .title_alignment(ratatui::layout::Alignment::Center)
         .borders(Borders::ALL)
-        .border_type(ratatui::widgets::BorderType::Rounded)
-        .border_style(Style::default().fg(BORDER_INACTIVE))
+        .border_type(ratatui::widgets::BorderType::Thick)
+        .border_style(Style::default().fg(get_border_active(tick, offset)).bg(BG_COLOR))
         .style(Style::default().bg(BG_COLOR).fg(FG_COLOR))
 }
 
 pub fn render(frame: &mut Frame, app: &mut App) {
-    let tick = app.tick_count;
-    let height = frame.area().height as usize;
-    let width = frame.area().width as usize;
-    let mut bg_text = String::with_capacity(width * height);
-    
-    // ✿ Gentle Sakura Petals — very sparse, drifting slowly
-    for y in 0..height {
-        // Petals drift down very slowly
-        let drift_y = y.wrapping_add((tick / 16) as usize);
-        for x in 0..width {
-            // Petals drift sideways gently
-            let drift_x = x.wrapping_add((tick / 24) as usize);
-            // Hash-like noise for pseudo-random positions — very sparse (1 in ~600)
-            let seed = drift_x.wrapping_mul(31) ^ drift_y.wrapping_mul(37);
-            let noise = seed % 600;
-            match noise {
-                0 => bg_text.push('✿'),
-                1 => bg_text.push('❀'),
-                2 => bg_text.push('·'),
-                3 => bg_text.push('˚'),
-                _ => bg_text.push(' '),
-            }
-        }
-        if y < height - 1 {
-            bg_text.push('\n');
-        }
-    }
-    
-    // Soft sakura pink for the falling petals
-    let background = Paragraph::new(bg_text).style(Style::default().fg(Color::Rgb(200, 120, 160)).bg(BG_COLOR));
+    let background = Block::default().style(Style::default().bg(BG_COLOR));
     frame.render_widget(background, frame.area());
     match app.current_screen {
         CurrentScreen::Main => render_main_screen(frame, app),
@@ -101,15 +75,15 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         .map(|t| Line::from(Span::styled(t, Style::default().fg(FG_COLOR))))
         .collect::<Vec<_>>();
     let tabs = ratatui::widgets::Tabs::new(titles)
-        .block(dark_block("✧ Komical ✧"))
+        .block(dark_block("✧ Komical ✧", app.tick_count, 91))
         .select(app.main_tab)
         .highlight_style(Style::default().fg(TITLE_COLOR).add_modifier(Modifier::BOLD).add_modifier(Modifier::REVERSED));
     frame.render_widget(tabs, chunks[0]);
 
     if app.main_tab == 1 {
         let search_title = if app.input_mode == crate::app::InputMode::Editing { " Search (Active) " } else { " Search " };
-        let search_block = dark_block(search_title)
-            .border_style(if app.input_mode == crate::app::InputMode::Editing { Style::default().fg(get_border_active(app.tick_count)) } else { Style::default().fg(BORDER_INACTIVE) });
+        let search_block = dark_block(search_title, app.tick_count, 84)
+            .border_style(if app.input_mode == crate::app::InputMode::Editing { Style::default().fg(get_border_active(app.tick_count, 0)) } else { Style::default().fg(BORDER_INACTIVE) });
         
         let search_text = if app.input_mode == crate::app::InputMode::Editing {
             format!("{}█", app.search_query)
@@ -119,7 +93,12 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         let search = Paragraph::new(search_text).block(search_block).style(Style::default().fg(FG_COLOR));
         frame.render_widget(search, chunks[1]);
 
-        let content_block = dark_block("Search Results");
+        let title = if app.search_query.is_empty() {
+            format!("Latest Updates - Filter: {}", app.search_filter)
+        } else {
+            format!("Search Results - Filter: {}", app.search_filter)
+        };
+        let content_block = dark_block(&title, app.tick_count, 539);
         let mut results_items = vec![];
         if app.is_searching {
             results_items.push(ratatui::widgets::ListItem::new("Searching..."));
@@ -147,12 +126,14 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         if app.bookmarks.is_empty() {
             bmark_items.push(ratatui::widgets::ListItem::new("  No bookmarks yet. Press 'b' in a Manga."));
         } else {
-            for bmark in &app.bookmarks {
-                bmark_items.push(ratatui::widgets::ListItem::new(format!(" 📖  {}", bmark.title)));
+            for (i, bmark) in app.bookmarks.iter().enumerate() {
+                let bg = if i % 2 == 0 { Color::Rgb(15, 15, 15) } else { Color::Rgb(5, 5, 5) };
+                let item = ratatui::widgets::ListItem::new(format!(" {}", bmark.title)).style(Style::default().bg(bg));
+                bmark_items.push(item);
             }
         }
-        let b_color = if app.active_pane == 1 { get_border_active(app.tick_count) } else { BORDER_INACTIVE };
-        let library_block = dark_block("Bookmarks").border_style(Style::default().fg(b_color));
+        let b_color = if app.active_pane == 1 { get_border_active(app.tick_count, 77) } else { BORDER_INACTIVE };
+        let library_block = dark_block("Bookmarks", app.tick_count, 77).border_style(Style::default().fg(b_color));
         let mut menu = ratatui::widgets::List::new(bmark_items)
             .block(library_block)
             .style(Style::default().fg(Color::Rgb(200, 200, 220)));
@@ -165,12 +146,14 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         if app.downloaded_files.is_empty() {
             download_items.push(ratatui::widgets::ListItem::new("  No downloaded chapters."));
         } else {
-            for file in &app.downloaded_files {
-                download_items.push(ratatui::widgets::ListItem::new(format!(" 💾  {}", file)));
+            for (i, file) in app.downloaded_files.iter().enumerate() {
+                let bg = if i % 2 == 0 { Color::Rgb(15, 15, 15) } else { Color::Rgb(5, 5, 5) };
+                let item = ratatui::widgets::ListItem::new(format!(" {}", file)).style(Style::default().bg(bg));
+                download_items.push(item);
             }
         }
-        let d_color = if app.active_pane == 2 { get_border_active(app.tick_count) } else { BORDER_INACTIVE };
-        let downloads_block = dark_block("Offline Downloads").border_style(Style::default().fg(d_color));
+        let d_color = if app.active_pane == 2 { get_border_active(app.tick_count, 133) } else { BORDER_INACTIVE };
+        let downloads_block = dark_block("Offline Downloads", app.tick_count, 133).border_style(Style::default().fg(d_color));
         let mut downloads_menu = ratatui::widgets::List::new(download_items)
             .block(downloads_block)
             .style(Style::default().fg(Color::Rgb(200, 200, 220)));
@@ -179,7 +162,7 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         }
         frame.render_stateful_widget(downloads_menu, library_layout[1], &mut app.downloads_list_state);
     } else {
-        let settings_block = dark_block("Settings");
+        let settings_block = dark_block("Settings", app.tick_count, 70);
         
         use ratatui::widgets::{Table, Row};
         use ratatui::layout::{Layout, Direction, Constraint};
@@ -211,23 +194,25 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
             .block(Block::default().padding(ratatui::widgets::Padding::new(2, 2, 1, 1)))
             .column_spacing(2);
 
-        let layout = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Length(4), Constraint::Min(0)])
-            .split(settings_block.inner(chunks[2]));
-
+        let settings_block = dark_block("Settings", app.tick_count, 70);
+        let inner = settings_block.inner(chunks[2]);
         frame.render_widget(settings_block, chunks[2]);
-        
-        let path_text = format!("\n  [Config] File: komical.toml\n  [Dir] Downloads: {}/downloads\n  [DB] Database: {}/komical.db\n\n  Advanced Settings:\n  - Network Timeout: {}s\n  - Concurrent Downloads: {}\n  - View Mode: {}", app.config.base_path, app.config.base_path, app.config.network_timeout_secs, app.config.concurrent_downloads, app.config.view_mode);
-        frame.render_widget(Paragraph::new(path_text).style(Style::default().fg(get_border_active(app.tick_count))), layout[0]);
+
+        let layout = ratatui::layout::Layout::default()
+            .direction(ratatui::layout::Direction::Vertical)
+            .constraints([ratatui::layout::Constraint::Length(4), ratatui::layout::Constraint::Min(0)])
+            .split(inner);
+            
+        let path_text = format!(" Download Path: {} ", app.config.base_path);
+        frame.render_widget(Paragraph::new(path_text).style(Style::default().fg(get_border_active(app.tick_count, 11))), layout[0]);
         frame.render_widget(table, layout[1]);
     }
 
-    let footer_block = dark_block("");
+    let footer_block = dark_block("", app.tick_count, 14).border_type(ratatui::widgets::BorderType::Plain);
     let mut footer_text = if app.input_mode == crate::app::InputMode::Editing {
         " [Enter] Search  [Esc] Cancel ".to_string()
     } else {
-        " [1/2/3] Tabs  [Tab] Panes  [/] Search  [↑/↓/←/→] Nav  [Enter] View  [b] Bookmark  [X] Del  [q] Quit ".to_string()
+        " [1/2/3] Tabs  [Tab] Panes  [/] Search  [↑/↓/←/→] Nav  [Enter] View  [f] Filter  [b] Bookmark  [X] Del  [q] Quit ".to_string()
     };
     
     if app.reader_loading {
@@ -255,7 +240,7 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
         .map(|m| format!("{} ({})", m.title.as_str(), m.year.as_str()))
         .unwrap_or("Manga Details".to_string());
 
-    let header_block = dark_block(&manga_title);
+    let header_block = dark_block(&manga_title, app.tick_count, 84);
     let header = Paragraph::new(Line::from(vec![
         Span::raw("                           "),
         Span::styled("[q] Back", Style::default().fg(TITLE_COLOR)),
@@ -275,7 +260,7 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
         .split(main_chunks[0]);
 
     // Cover Art pane
-    let cover_block = dark_block("Cover Art");
+    let cover_block = dark_block("Cover Art", app.tick_count, 77).border_type(ratatui::widgets::BorderType::Rounded);
     if let Some(ref mut image_state) = app.image_state {
         let image_widget = StatefulImage::default();
         let inner_area = cover_block.inner(left_chunks[0]);
@@ -311,7 +296,7 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
     }
 
     // Info pane
-    let info_block = dark_block("Information");
+    let info_block = dark_block("Information", app.tick_count, 15).border_type(ratatui::widgets::BorderType::Rounded);
     if let Some(manga) = &app.selected_manga {
         let info_text = format!(
             "Status: {}\nType: {}\nYear: {}\n\n{}",
@@ -330,7 +315,7 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
     }
 
     // Chapters pane
-    let chapters_block = dark_block("Chapters");
+    let chapters_block = dark_block("Chapters", app.tick_count, 70).border_type(ratatui::widgets::BorderType::Rounded);
     let mut chapter_items = vec![];
     if app.chapters.is_empty() {
         chapter_items.push(ratatui::widgets::ListItem::new("Loading chapters..."));
@@ -374,7 +359,7 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
         .highlight_style(Style::default().bg(get_highlight_bg(app.tick_count)).fg(FG_COLOR).add_modifier(Modifier::BOLD));
     frame.render_stateful_widget(chapters_list, main_chunks[1], &mut app.chapter_list_state);
 
-    let footer_block = dark_block("");
+    let footer_block = dark_block("", app.tick_count, 14);
     
     let mut footer_text = if let Some(status) = &app.download_status {
         format!(" [j/k] Scroll  [v] Select  [m] Mark Read  [d] Download  [Enter] Read  [q] Back | ⟳ {} ", status)
@@ -395,7 +380,7 @@ fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {
     if let Some(msg) = &app.popup_message {
         let popup_area = centered_rect(60, 20, frame.area());
         frame.render_widget(Clear, popup_area);
-        let popup_block = dark_block("✧ Notification ✧").border_style(Style::default().fg(TITLE_COLOR));
+        let popup_block = dark_block("✧ Notification ✧", app.tick_count, 126).border_style(Style::default().fg(TITLE_COLOR));
         let popup_text = Paragraph::new(format!("\n\n   {}", msg))
             .style(Style::default().fg(ACCENT_GOLD))
             .block(popup_block)
@@ -433,19 +418,20 @@ fn render_reader_screen(frame: &mut Frame, app: &mut App) {
         app.reader_zoom,
         app.config.view_mode
     );
-    let block = dark_block(&title);
+    let block = dark_block(&title, app.tick_count, 42);
     
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    if app.reader_loading || app.reader_image.is_none() {
+    let current_image = app.reader_images.get(app.current_page).and_then(|x| x.as_ref());
+    if app.reader_loading || current_image.is_none() {
         let content = Paragraph::new("\n\n                [ LOADING PAGE... ]")
-            .style(Style::default().fg(get_border_active(app.tick_count)));
+            .style(Style::default().fg(get_border_active(app.tick_count, 22)));
         frame.render_widget(content, inner);
         return;
     }
 
-    if let Some(ref img) = app.reader_image {
+    if let Some(img) = current_image {
         let cw = app.picker.font_size().width as f32;
         let ch = app.picker.font_size().height as f32;
         let term_w = inner.width as f32 * cw;
@@ -498,7 +484,7 @@ fn render_reader_screen(frame: &mut Frame, app: &mut App) {
 
         let scale_w = inner.width as f32 / cell_w;
         let scale_h = inner.height as f32 / cell_h;
-        let scale = scale_w.min(scale_h);
+        let scale = if app.config.view_mode == "width" { scale_w } else { scale_w.min(scale_h) };
 
         let final_w = (cell_w * scale).floor() as u16;
         let final_h = (cell_h * scale).floor() as u16;
@@ -526,32 +512,57 @@ fn render_reader_screen(frame: &mut Frame, app: &mut App) {
 
         let centered_inner = h_layout[1];
 
-        // Crop the image
-        let cropped = image::imageops::crop_imm(
-            img, 
-            crop_x as u32, 
-            crop_y as u32, 
-            crop_w as u32, 
-            crop_h as u32
-        ).to_image();
-        
-        // Manually resize to EXACT pixel dimensions to force 1:1 cell mapping
-        // This prevents ratatui_image from incorrectly scaling and left-aligning
-        let target_pixel_w = (final_w as f32 * cw).max(1.0) as u32;
-        let target_pixel_h = (final_h as f32 * ch).max(1.0) as u32;
-        
-        let resized = image::imageops::resize(
-            &cropped,
-            target_pixel_w,
-            target_pixel_h,
-            image::imageops::FilterType::Triangle
+        let cache_key = (
+            final_w,
+            final_h,
+            crop_y as u32,
+            app.reader_zoom,
+            app.current_page.to_string(),
         );
 
-        let dyn_img = image::DynamicImage::ImageRgba8(resized);
+        if app.processed_image_cache.is_none() || 
+           app.processed_image_cache.as_ref().unwrap().0 != cache_key.0 ||
+           app.processed_image_cache.as_ref().unwrap().1 != cache_key.1 ||
+           app.processed_image_cache.as_ref().unwrap().2 != cache_key.2 ||
+           app.processed_image_cache.as_ref().unwrap().3 != cache_key.3 ||
+           app.processed_image_cache.as_ref().unwrap().4 != cache_key.4 {
+               
+            // Crop the image
+            let cropped = image::imageops::crop_imm(
+                img, 
+                crop_x as u32, 
+                crop_y as u32, 
+                crop_w as u32, 
+                crop_h as u32
+            ).to_image();
+            
+            // Manually resize to EXACT pixel dimensions to force 1:1 cell mapping
+            let target_pixel_w = (final_w as f32 * cw).max(1.0) as u32;
+            let target_pixel_h = (final_h as f32 * ch).max(1.0) as u32;
+            
+            let resized = image::imageops::resize(
+                &cropped,
+                target_pixel_w,
+                target_pixel_h,
+                image::imageops::FilterType::Triangle
+            );
 
-        // Generate the stateful protocol and render exactly into the centered block
-        let mut image_state = app.picker.new_resize_protocol(dyn_img);
+            let dyn_img = image::DynamicImage::ImageRgba8(resized);
+            let image_state = app.picker.new_resize_protocol(dyn_img);
+            
+            app.processed_image_cache = Some((
+                cache_key.0,
+                cache_key.1,
+                cache_key.2,
+                cache_key.3,
+                cache_key.4,
+                image_state
+            ));
+        }
+
         let image_widget = ratatui_image::StatefulImage::default();
-        frame.render_stateful_widget(image_widget, centered_inner, &mut image_state);
+        if let Some(ref mut cache) = app.processed_image_cache {
+            frame.render_stateful_widget(image_widget, centered_inner, &mut cache.5);
+        }
     }
 }

@@ -23,7 +23,7 @@ pub enum InputMode {
 }
 
 pub enum Action {
-    Search(String),
+    Search(String, String), // query, filter
     FetchCover(String), // cover_url
     BookmarkManga(String, String), // id, title
     LoadBookmarks,
@@ -32,16 +32,18 @@ pub enum Action {
     LoadReadHistory(String), // manga_id
     DownloadChapter(String, String, String), // manga_title, chapter_num, chapter_id
     LoadReader(String, String, String), // manga_title, chapter_title, chapter_id
-    LoadPageImage(String), // local file path
-    PreloadPages(Vec<String>), // urls to download to temp files
+    LoadPageImage(usize, String), // index, local file path
+    PreloadPages(Vec<(usize, String)>, std::sync::Arc<std::sync::atomic::AtomicBool>), // index, urls to download to temp files
     LoadMangaDetails(String), // manga_id from library
     DeleteDownload(String, String), // manga_title, chapter_title
     LoadDownloads, // Scan local downloads folder
+    LoadLatest, // Load latest updates
 }
 
 pub enum AppEvent {
     SearchResults(Vec<MangaData>),
     CoverDownloaded(Vec<u8>),
+    SettingsImagesLoaded(Vec<image::DynamicImage>),
     BookmarksLoaded(Vec<Bookmark>),
     ChaptersLoaded(Vec<ChapterData>),
     ReadHistoryLoaded(HashSet<String>),
@@ -50,8 +52,8 @@ pub enum AppEvent {
     DownloadError(String),
     ReaderPagesLoaded(Vec<String>), // urls
     DownloadsLoaded(Vec<String>), // list of downloaded paths
-    PagePreloaded(String, String), // remote url -> local temp file path
-    PageImageLoaded(image::DynamicImage),
+    PagePreloaded(usize, String, String), // index, remote url -> local temp file path
+    PageImageLoaded(usize, image::DynamicImage), // index, img
     MangaDetailsLoaded(MangaData),
     Tick,
 }
@@ -89,15 +91,20 @@ pub struct App {
     pub reader_pages: Vec<String>,
     pub current_page: usize,
     pub reader_loading: bool,
-    pub reader_image: Option<image::DynamicImage>,
+    pub reader_images: Vec<Option<image::DynamicImage>>,
     pub reader_scroll_y: u32,
     pub reader_zoom: f32,
     pub popup_message: Option<String>,
     pub popup_timeout: Option<u64>,
+    pub preload_cancel_token: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub main_tab: usize,
     pub base_path: String,
     pub config: KomicalConfig,
     pub tick_count: u64,
+    pub processed_image_cache: Option<(u16, u16, u32, f32, String, StatefulProtocol)>,
+    pub search_filter: String,
+    pub settings_images: Vec<image::DynamicImage>,
+    pub settings_image_cache: Option<(u16, u16, Vec<StatefulProtocol>)>,
 }
 
 impl App {
@@ -127,11 +134,12 @@ impl App {
             reader_pages: Vec::new(),
             current_page: 0,
             reader_loading: false,
-            reader_image: None,
+            reader_images: Vec::new(),
             reader_scroll_y: 0,
             reader_zoom: 1.0,
             popup_message: None,
             popup_timeout: None,
+            preload_cancel_token: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             main_tab: 0,
             base_path: config.base_path.clone(),
             downloaded_chapters: HashSet::new(),
@@ -139,6 +147,10 @@ impl App {
             downloads_list_state: ListState::default(),
             downloaded_files: Vec::new(),
             config,
+            search_filter: "Any".to_string(),
+            settings_images: Vec::new(),
+            settings_image_cache: None,
+            processed_image_cache: None,
         }
     }
     

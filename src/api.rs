@@ -41,8 +41,9 @@ impl MangapillClient {
         Self { client }
     }
 
-    pub async fn search_manga(&self, query: &str) -> Result<Vec<MangaData>, Box<dyn Error + Send + Sync>> {
-        let url = format!("https://mangapill.com/search?q={}", urlencoding::encode(query));
+    pub async fn search_manga(&self, query: &str, filter: &str) -> Result<Vec<MangaData>, Box<dyn Error + Send + Sync>> {
+        let genre_param = if filter != "Any" { format!("&genre={}", filter.to_lowercase()) } else { "".to_string() };
+        let url = format!("https://mangapill.com/search?q={}{}", urlencoding::encode(query), genre_param);
         let html = self.client.get(&url).send().await?.text().await?;
         let document = Html::parse_document(&html);
         
@@ -73,6 +74,44 @@ impl MangapillClient {
                             title,
                             cover_url,
                             description: "Loading...".to_string(),
+                            status: "Unknown".to_string(),
+                            manga_type: "Unknown".to_string(),
+                            year: "Unknown".to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(results)
+    }
+
+    pub async fn get_latest_manga(&self) -> Result<Vec<MangaData>, Box<dyn Error + Send + Sync>> {
+        let url = "https://mangapill.com/";
+        let html = self.client.get(url).send().await?.text().await?;
+        let document = Html::parse_document(&html);
+        
+        let card_sel = Selector::parse("div.rounded").unwrap();
+        let manga_link_sel = Selector::parse("a[href^=\"/manga/\"]").unwrap();
+        let img_sel = Selector::parse("img").unwrap();
+
+        let mut results = Vec::new();
+
+        for card in document.select(&card_sel) {
+            if let Some(link) = card.select(&manga_link_sel).next() {
+                if let Some(href) = link.value().attr("href") {
+                    let id = href.replace("/manga/", "");
+                    let title = link.text().collect::<String>().trim().to_string();
+                    let cover_url = card.select(&img_sel).next()
+                        .and_then(|img| img.value().attr("data-src"))
+                        .unwrap_or("")
+                        .to_string();
+                    
+                    if !id.is_empty() && !title.is_empty() {
+                        results.push(MangaData {
+                            id,
+                            title,
+                            cover_url,
+                            description: "Latest Update".to_string(),
                             status: "Unknown".to_string(),
                             manga_type: "Unknown".to_string(),
                             year: "Unknown".to_string(),

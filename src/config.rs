@@ -15,6 +15,8 @@ pub struct KomicalConfig {
     pub concurrent_downloads: usize,
     /// Network timeout in seconds (default: 15)
     pub network_timeout_secs: u64,
+    /// Notification timeout in seconds. 0 means infinite (until keypress) (default: 2)
+    pub notification_timeout_secs: u64,
 }
 
 impl Default for KomicalConfig {
@@ -26,6 +28,7 @@ impl Default for KomicalConfig {
             preload_ahead: 5,
             concurrent_downloads: 4,
             network_timeout_secs: 15,
+            notification_timeout_secs: 2,
         }
     }
 }
