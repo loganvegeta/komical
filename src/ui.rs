@@ -242,6 +242,16 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         .block(footer_block);
     frame.render_widget(footer, chunks[3]);
 
+    // Draw the Pet
+    let pet_anim = if app.tick_count % 20 < 10 { "(^-^)" } else { "(>_<)" };
+    let pet_text = if app.pet_level > 10 { "ʕ•ᴥ•ʔ" } else if app.pet_level > 5 { "[o_o]" } else { pet_anim };
+    let pet_widget = Paragraph::new(format!(" Lv.{} {} ", app.pet_level, pet_text))
+        .style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD));
+    let mut pet_area = chunks[3];
+    pet_area.x = pet_area.width.saturating_sub(18);
+    pet_area.width = 18;
+    frame.render_widget(pet_widget, pet_area);
+
     if app.filter_popup_open {
         let area = frame.area();
         let popup_width = 30;

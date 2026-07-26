@@ -872,6 +872,7 @@ where
                                             }
                                             app.popup_message = Some("End of Chapter!".to_string());
                                             app.popup_timeout = if app.config.notification_timeout_secs == 0 { None } else { Some(app.config.notification_timeout_secs * 20) };
+                                            app.pet_level += 1;
                                             app.current_screen = CurrentScreen::MangaDetails;
                                             if app.main_tab == 1 {
                                                 app.active_pane = 2;
