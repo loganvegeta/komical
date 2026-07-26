@@ -371,7 +371,31 @@ where
                 if let Event::Key(key) = event {
                     match app.current_screen {
                         CurrentScreen::Main => match app.input_mode {
-                            crate::app::InputMode::Normal => match key.code {
+                            crate::app::InputMode::Normal => {
+                                if app.filter_popup_open {
+                                    match key.code {
+                                        KeyCode::Char('j') | KeyCode::Down => {
+                                            app.filter_popup_selected = (app.filter_popup_selected + 1) % 6;
+                                        }
+                                        KeyCode::Char('k') | KeyCode::Up => {
+                                            app.filter_popup_selected = if app.filter_popup_selected == 0 { 5 } else { app.filter_popup_selected - 1 };
+                                        }
+                                        KeyCode::Enter => {
+                                            app.filter_popup_open = false;
+                                            let filters = ["Any", "Action", "Romance", "Fantasy", "Sci-Fi", "Horror"];
+                                            app.search_filter = filters[app.filter_popup_selected].to_string();
+                                            app.is_searching = true;
+                                            app.search_results.clear();
+                                            let _ = app.action_tx.try_send(Action::Search(app.search_query.clone(), app.search_filter.clone()));
+                                        }
+                                        KeyCode::Esc | KeyCode::Char('f') | KeyCode::Char('q') => {
+                                            app.filter_popup_open = false;
+                                        }
+                                        _ => {}
+                                    }
+                                    continue;
+                                }
+                                match key.code {
                                 KeyCode::Char('q') => {
                                     app.current_screen = CurrentScreen::Exiting;
                                     return Ok(());
@@ -478,18 +502,9 @@ where
                                 }
                                 KeyCode::Char('f') => {
                                     if app.main_tab == 1 {
+                                        app.filter_popup_open = true;
                                         let filters = ["Any", "Action", "Romance", "Fantasy", "Sci-Fi", "Horror"];
-                                        let mut next = 0;
-                                        for (i, f) in filters.iter().enumerate() {
-                                            if *f == app.search_filter {
-                                                next = (i + 1) % filters.len();
-                                                break;
-                                            }
-                                        }
-                                        app.search_filter = filters[next].to_string();
-                                        app.is_searching = true;
-                                        app.search_results.clear();
-                                        let _ = app.action_tx.try_send(Action::Search(app.search_query.clone(), app.search_filter.clone()));
+                                        app.filter_popup_selected = filters.iter().position(|&f| f == app.search_filter).unwrap_or(0);
                                     }
                                 }
                                 KeyCode::Char('r') | KeyCode::Enter => {
@@ -537,6 +552,7 @@ where
                                     }
                                 }
                                 _ => {}
+                            }
                             },
                             crate::app::InputMode::Editing => match key.code {
                                 KeyCode::Enter => {
@@ -1070,6 +1086,19 @@ where
                             } else {
                                 app.popup_timeout = None;
                                 app.popup_message = None;
+                            }
+                        }
+                        for p in &mut app.particles {
+                            p.y += p.speed_y;
+                            p.phase += 0.05;
+                            p.x += p.speed_x + p.phase.sin() * 0.1;
+                            
+                            // Wrap around
+                            if p.y > 60.0 {
+                                p.y = -2.0;
+                            }
+                            if p.x > 200.0 {
+                                p.x = -2.0;
                             }
                         }
                     }

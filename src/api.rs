@@ -42,7 +42,7 @@ impl MangapillClient {
     }
 
     pub async fn search_manga(&self, query: &str, filter: &str) -> Result<Vec<MangaData>, Box<dyn Error + Send + Sync>> {
-        let genre_param = if filter != "Any" { format!("&genre={}", filter.to_lowercase()) } else { "".to_string() };
+        let genre_param = if !filter.starts_with("Any") { format!("&genre={}", filter.to_lowercase()) } else { "".to_string() };
         let url = format!("https://mangapill.com/search?q={}{}", urlencoding::encode(query), genre_param);
         let html = self.client.get(&url).send().await?.text().await?;
         let document = Html::parse_document(&html);

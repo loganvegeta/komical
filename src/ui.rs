@@ -50,6 +50,19 @@ fn dark_block(title: &str, tick: u64, offset: u64) -> Block<'_> {
 pub fn render(frame: &mut Frame, app: &mut App) {
     let background = Block::default().style(Style::default().bg(BG_COLOR));
     frame.render_widget(background, frame.area());
+    
+    // Draw particles
+    let area = frame.area();
+    let buf = frame.buffer_mut();
+    for p in &app.particles {
+        let x = p.x.round() as i32;
+        let y = p.y.round() as i32;
+        if x >= area.x as i32 && x < (area.x + area.width) as i32 &&
+           y >= area.y as i32 && y < (area.y + area.height) as i32 {
+            let color = if p.char == '✿' { Color::Rgb(255, 180, 200) } else { Color::Rgb(255, 140, 180) };
+            buf.set_string(x as u16, y as u16, p.char.to_string(), Style::default().fg(color).bg(BG_COLOR));
+        }
+    }
     match app.current_screen {
         CurrentScreen::Main => render_main_screen(frame, app),
         CurrentScreen::MangaDetails => render_manga_details_screen(frame, app),
@@ -223,6 +236,35 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         .alignment(ratatui::layout::Alignment::Center)
         .block(footer_block);
     frame.render_widget(footer, chunks[3]);
+
+    if app.filter_popup_open {
+        let area = frame.area();
+        let popup_width = 30;
+        let popup_height = 8;
+        let popup_x = area.x + (area.width.saturating_sub(popup_width)) / 2;
+        let popup_y = area.y + (area.height.saturating_sub(popup_height)) / 2;
+        let popup_area = ratatui::layout::Rect::new(popup_x, popup_y, popup_width, popup_height);
+        
+        frame.render_widget(Clear, popup_area);
+        
+        let block = dark_block("Filter Genre", app.tick_count, 0)
+            .border_type(ratatui::widgets::BorderType::Double);
+            
+        let filters = vec!["Any (New Releases)", "Action", "Romance", "Fantasy", "Sci-Fi", "Horror"];
+        let mut items = vec![];
+        for (i, f) in filters.iter().enumerate() {
+            let style = if i == app.filter_popup_selected {
+                Style::default().bg(Color::Rgb(100, 100, 150)).fg(Color::Black).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+            };
+            let prefix = if i == app.filter_popup_selected { "> " } else { "  " };
+            items.push(ratatui::widgets::ListItem::new(format!("{}{}", prefix, f)).style(style));
+        }
+        
+        let list = ratatui::widgets::List::new(items).block(block);
+        frame.render_widget(list, popup_area);
+    }
 }
 
 fn render_manga_details_screen(frame: &mut Frame, app: &mut App) {

@@ -8,6 +8,14 @@ use ratatui_image::picker::Picker;
 use ratatui::widgets::ListState;
 use std::collections::HashSet;
 
+pub struct Particle {
+    pub x: f32,
+    pub y: f32,
+    pub speed_x: f32,
+    pub speed_y: f32,
+    pub char: char,
+    pub phase: f32,
+}
 #[derive(PartialEq)]
 pub enum CurrentScreen {
     Main,
@@ -105,6 +113,9 @@ pub struct App {
     pub search_filter: String,
     pub settings_images: Vec<image::DynamicImage>,
     pub settings_image_cache: Option<(u16, u16, Vec<StatefulProtocol>)>,
+    pub filter_popup_open: bool,
+    pub filter_popup_selected: usize,
+    pub particles: Vec<Particle>,
 }
 
 impl App {
@@ -151,6 +162,16 @@ impl App {
             settings_images: Vec::new(),
             settings_image_cache: None,
             processed_image_cache: None,
+            filter_popup_open: false,
+            filter_popup_selected: 0,
+            particles: (0..60).map(|i| Particle {
+                x: ((i * 37) % 150) as f32,
+                y: ((i * 13) % 40) as f32,
+                speed_x: (((i * 7) % 10) as f32 / 10.0) + 0.2,
+                speed_y: (((i * 11) % 10) as f32 / 20.0) + 0.1,
+                char: if i % 2 == 0 { '✿' } else { '🌸' },
+                phase: (i as f32) * 0.5,
+            }).collect(),
         }
     }
     
