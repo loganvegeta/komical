@@ -30,20 +30,22 @@ pub enum InputMode {
     Normal,
     Editing,
     MusicPath,
+    Command,
 }
 
 pub enum Action {
     Search(String, String), // query, filter
     FetchCover(String), // cover_url
-    BookmarkManga(String, String), // id, title
-    RemoveBookmark(String), // id
+    ToggleBookmark(String, String), // id, title
     LoadBookmarks,
     LoadHistory,
     ToggleChapterRead(String, String, String, bool), // manga_id, manga_title, chapter_id, read_state
     ToggleChaptersRead(String, String, Vec<String>, bool), // manga_id, manga_title, chapter_ids, read_state
     LoadReadHistory(String), // manga_id
+    PreloadNextChapter(String), // chapter_id
     DownloadChapter(String, String, String), // manga_title, chapter_num, chapter_id
     LoadReader(String, String, String), // manga_title, chapter_title, chapter_id
+    InjectCachedReader(Vec<String>), // urls
     LoadPageImage(usize, String), // index, local file path
     PreloadPages(Vec<(usize, String)>, std::sync::Arc<std::sync::atomic::AtomicBool>), // index, urls to download to temp files
     LoadMangaDetails(String), // manga_id from library
@@ -52,6 +54,12 @@ pub enum Action {
     LoadLatest, // Load latest updates
     ExportBookmarks,
     ImportBookmarks,
+}
+
+pub enum AudioCommand {
+    Play(String),
+    Toggle,
+    Stop,
 }
 
 pub enum AppEvent {
@@ -72,6 +80,7 @@ pub enum AppEvent {
     PagePreloaded(usize, String, String), // index, remote url -> local temp file path
     PageImageLoaded(usize, image::DynamicImage), // index, img
     MangaDetailsLoaded(MangaData),
+    NextChapterPreloaded(String, Vec<String>), // chapter_id, urls
     Tick,
 }
 
@@ -136,6 +145,13 @@ pub struct App {
     pub music_input_value: String,
     pub filter_list_state: ratatui::widgets::ListState,
     pub pending_manga_id: Option<String>,
+    pub audio_tx: Option<std::sync::mpsc::Sender<AudioCommand>>,
+    pub is_music_playing: bool,
+    pub command_input: String,
+    pub next_chapter_cache: Option<(String, Vec<String>)>,
+    pub is_prefetching: bool,
+    pub download_queue: std::collections::VecDeque<(String, String, String)>, // (manga_title, chapter_num, chapter_id)
+    pub is_downloading: bool,
 }
 
 impl App {
@@ -203,6 +219,13 @@ impl App {
             music_input_value: String::new(),
             filter_list_state: ratatui::widgets::ListState::default(),
             pending_manga_id: None,
+            audio_tx: None,
+            is_music_playing: false,
+            command_input: String::new(),
+            next_chapter_cache: None,
+            is_prefetching: false,
+            download_queue: std::collections::VecDeque::new(),
+            is_downloading: false,
         }
     }
     

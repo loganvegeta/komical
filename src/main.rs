@@ -52,20 +52,45 @@ async fn main() -> Result<(), Box<dyn Error>> {
     
     let config = config::KomicalConfig::load();
     let local_music_path = config.local_music_path.clone();
-    if !local_music_path.is_empty() {
-        std::thread::spawn(move || {
-            if let Ok(file) = std::fs::File::open(&local_music_path) {
-                if let Ok((_stream, stream_handle)) = rodio::OutputStream::try_default() {
-                    if let Ok(sink) = rodio::Sink::try_new(&stream_handle) {
-                        if let Ok(source) = rodio::Decoder::new(std::io::BufReader::new(file)) {
-                            use rodio::Source;
-                            sink.append(source.repeat_infinite());
-                            sink.sleep_until_end();
+    
+    let (audio_tx, audio_rx) = std::sync::mpsc::channel::<crate::app::AudioCommand>();
+    
+    std::thread::spawn(move || {
+        if let Ok((_stream, stream_handle)) = rodio::OutputStream::try_default() {
+            if let Ok(sink) = rodio::Sink::try_new(&stream_handle) {
+                loop {
+                    if let Ok(cmd) = audio_rx.try_recv() {
+                        match cmd {
+                            crate::app::AudioCommand::Play(path) => {
+                                sink.stop();
+                                if let Ok(file) = std::fs::File::open(&path) {
+                                    if let Ok(source) = rodio::Decoder::new(std::io::BufReader::new(file)) {
+                                        use rodio::Source;
+                                        sink.append(source.repeat_infinite());
+                                        sink.play();
+                                    }
+                                }
+                            }
+                            crate::app::AudioCommand::Toggle => {
+                                if sink.is_paused() {
+                                    sink.play();
+                                } else {
+                                    sink.pause();
+                                }
+                            }
+                            crate::app::AudioCommand::Stop => {
+                                sink.stop();
+                            }
                         }
                     }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
                 }
             }
-        });
+        }
+    });
+
+    if !local_music_path.is_empty() {
+        let _ = audio_tx.send(crate::app::AudioCommand::Play(local_music_path));
     }
     
     tokio::spawn(async move {
@@ -98,14 +123,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         }
                     });
                 }
-                Action::BookmarkManga(id, title) => {
-                    let _ = db.add_bookmark(&id, &title);
+                Action::ToggleBookmark(id, title) => {
+                    let mut exists = false;
                     if let Ok(bmarks) = db.get_bookmarks() {
-                        let _ = event_tx_clone.send(AppEvent::BookmarksLoaded(bmarks)).await;
+                        exists = bmarks.iter().any(|b| b.manga_id == id);
                     }
-                }
-                Action::RemoveBookmark(id) => {
-                    let _ = db.remove_bookmark(&id);
+                    if exists {
+                        let _ = db.remove_bookmark(&id);
+                    } else {
+                        let _ = db.add_bookmark(&id, &title);
+                    }
                     if let Ok(bmarks) = db.get_bookmarks() {
                         let _ = event_tx_clone.send(AppEvent::BookmarksLoaded(bmarks)).await;
                     }
@@ -157,6 +184,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             let _ = event_tx_clone.send(AppEvent::PopupMessage("Bookmarks imported!".to_string())).await;
                         }
                     }
+                }
+                Action::PreloadNextChapter(chapter_id) => {
+                    let tx = event_tx_clone.clone();
+                    let client_clone = client.clone();
+                    tokio::spawn(async move {
+                        if let Ok(urls) = client_clone.get_chapter_pages(&chapter_id).await {
+                            let _ = tx.send(AppEvent::NextChapterPreloaded(chapter_id, urls)).await;
+                        }
+                    });
                 }
                 Action::DownloadChapter(manga_title, chapter_num, chapter_id) => {
                     let tx = event_tx_clone.clone();
@@ -304,6 +340,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         stream.buffer_unordered(config.concurrent_downloads.max(10)).collect::<Vec<()>>().await;
                     });
                 }
+                Action::InjectCachedReader(urls) => {
+                    let _ = event_tx_clone.send(AppEvent::ReaderPagesLoaded(urls)).await;
+                }
                 Action::LoadPageImage(index, local_path) => {
                     let tx = event_tx_clone.clone();
                     tokio::spawn(async move {
@@ -373,7 +412,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let mut app = App::new(action_tx);
+    let mut app = App::new(action_tx.clone());
+    app.audio_tx = Some(audio_tx.clone());
     app.total_chapters_read = total_chapters;
 
     let res = run_app(&mut terminal, &mut app, event_rx).await;
@@ -430,6 +470,22 @@ where
                             crate::app::InputMode::Normal => {
 
                                 match key.code {
+                                KeyCode::Char('p') | KeyCode::Char('P') => {
+                                    if let Some(tx) = &app.audio_tx {
+                                        let _ = tx.send(crate::app::AudioCommand::Toggle);
+                                        app.is_music_playing = !app.is_music_playing;
+                                    }
+                                }
+                                KeyCode::Char('S') => {
+                                    if let Some(tx) = &app.audio_tx {
+                                        let _ = tx.send(crate::app::AudioCommand::Stop);
+                                        app.is_music_playing = false;
+                                    }
+                                }
+                                KeyCode::Char(':') => {
+                                    app.input_mode = crate::app::InputMode::Command;
+                                    app.command_input.clear();
+                                }
                                 KeyCode::Char('q') => {
                                     app.current_screen = CurrentScreen::Exiting;
                                     return Ok(());
@@ -524,7 +580,19 @@ where
                                     if app.main_tab == 2 {
                                         if let Some(i) = app.search_list_state.selected() {
                                             if let Some(manga) = app.search_results.get(i) {
-                                                let _ = app.action_tx.send(Action::BookmarkManga(manga.id.clone(), manga.title.clone())).await;
+                                                let _ = app.action_tx.send(Action::ToggleBookmark(manga.id.clone(), manga.title.clone())).await;
+                                            }
+                                        }
+                                    } else if app.main_tab == 1 {
+                                        if let Some(i) = app.history_list_state.selected() {
+                                            if let Some(manga) = app.history.get(i) {
+                                                let _ = app.action_tx.send(Action::ToggleBookmark(manga.manga_id.clone(), manga.title.clone())).await;
+                                            }
+                                        }
+                                    } else if app.main_tab == 0 && app.active_pane == 1 {
+                                        if let Some(i) = app.library_list_state.selected() {
+                                            if let Some(b) = app.bookmarks.get(i) {
+                                                let _ = app.action_tx.send(Action::ToggleBookmark(b.manga_id.clone(), b.title.clone())).await;
                                             }
                                         }
                                     }
@@ -539,7 +607,7 @@ where
                                         let _ = app.action_tx.send(Action::ImportBookmarks).await;
                                     }
                                 }
-                                KeyCode::Left => {
+                                KeyCode::Char('h') | KeyCode::Left => {
                                     if app.main_tab == 0 {
                                         app.active_pane = 1;
                                         if app.library_list_state.selected().is_none() && !app.bookmarks.is_empty() {
@@ -552,7 +620,7 @@ where
                                         }
                                     }
                                 }
-                                KeyCode::Right => {
+                                KeyCode::Char('l') | KeyCode::Right => {
                                     if app.main_tab == 0 {
                                         app.active_pane = 2;
                                         if app.downloads_list_state.selected().is_none() && !app.downloaded_files.is_empty() {
@@ -570,7 +638,7 @@ where
                                         if app.active_pane == 1 {
                                             if let Some(i) = app.library_list_state.selected() {
                                                 if let Some(b) = app.bookmarks.get(i) {
-                                                    let _ = app.action_tx.send(Action::RemoveBookmark(b.manga_id.clone())).await;
+                                                    let _ = app.action_tx.send(Action::ToggleBookmark(b.manga_id.clone(), b.title.clone())).await;
                                                 }
                                             }
                                         } else if app.active_pane == 2 {
@@ -699,18 +767,9 @@ where
                                     app.input_mode = crate::app::InputMode::Normal;
                                     
                                     // Spawn new audio thread
-                                    if !app.config.local_music_path.is_empty() {
-                                        let path = app.config.local_music_path.clone();
-                                        std::thread::spawn(move || {
-                                            if let Ok(file) = std::fs::File::open(&path) {
-                                                if let Ok((_stream, stream_handle)) = rodio::OutputStream::try_default() {
-                                                    let sink = rodio::Sink::try_new(&stream_handle).unwrap();
-                                                    let source = rodio::Decoder::new(std::io::BufReader::new(file)).unwrap();
-                                                    sink.append(rodio::Source::repeat_infinite(source));
-                                                    sink.sleep_until_end();
-                                                }
-                                            }
-                                        });
+                                    if let Some(tx) = &app.audio_tx {
+                                        let _ = tx.send(crate::app::AudioCommand::Play(app.config.local_music_path.clone()));
+                                        app.is_music_playing = true;
                                     }
                                 }
                                 KeyCode::Char(c) => {
@@ -750,6 +809,32 @@ where
                                 }
                                 KeyCode::Esc => {
                                     app.input_mode = crate::app::InputMode::Normal;
+                                }
+                                _ => {}
+                            },
+                            crate::app::InputMode::Command => match key.code {
+                                KeyCode::Enter => {
+                                    let cmd = app.command_input.trim();
+                                    if cmd == "q" || cmd == "wq" {
+                                        app.current_screen = CurrentScreen::Exiting;
+                                        return Ok(());
+                                    } else if cmd == "w" {
+                                        let _ = app.config.save();
+                                        app.popup_message = Some("Settings saved".to_string());
+                                        app.popup_timeout = Some(30);
+                                    }
+                                    app.input_mode = crate::app::InputMode::Normal;
+                                    app.command_input.clear();
+                                }
+                                KeyCode::Char(c) => {
+                                    app.command_input.push(c);
+                                }
+                                KeyCode::Backspace => {
+                                    app.command_input.pop();
+                                }
+                                KeyCode::Esc => {
+                                    app.input_mode = crate::app::InputMode::Normal;
+                                    app.command_input.clear();
                                 }
                                 _ => {}
                             },
@@ -795,7 +880,7 @@ where
                                     app.visual_selection_start = None;
                                 }
                             }
-                            KeyCode::Char('m') => {
+                            KeyCode::Char('m') | KeyCode::Char('r') => {
                                 let end_idx = app.chapter_list_state.selected().unwrap_or(0);
                                 let start_idx = app.visual_selection_start.unwrap_or(end_idx);
                                 let min = std::cmp::min(start_idx, end_idx);
@@ -933,7 +1018,15 @@ where
                                                 let title = app.selected_manga.as_ref().unwrap().title.clone();
                                                 let ch_num = chapter.title.clone();
                                                 
-                                                let _ = app.action_tx.send(Action::DownloadChapter(title, ch_num, chapter.id.clone())).await;
+                                                app.download_queue.push_back((title.clone(), ch_num.clone(), chapter.id.clone()));
+                                                if !app.is_downloading {
+                                                    app.is_downloading = true;
+                                                    let (t, n, id) = app.download_queue.pop_front().unwrap();
+                                                    let _ = app.action_tx.send(Action::DownloadChapter(t, n, id)).await;
+                                                } else {
+                                                    app.popup_message = Some(format!("Queued: {} {}", title, ch_num));
+                                                    app.popup_timeout = Some(60);
+                                                }
                                             }
                                         }
                                     }
@@ -1041,8 +1134,38 @@ where
                                                         let _ = app.action_tx.send(Action::ToggleChapterRead(manga.id.clone(), manga.title.clone(), chapter.id.clone(), true)).await;
                                                     }
                                                 }
+                                                
+                                                if i > 0 {
+                                                    let next_i = i - 1;
+                                                    app.chapter_list_state.select(Some(next_i));
+                                                    if let Some(next_chap) = app.chapters.get(next_i) {
+                                                        if let Some((cached_id, cached_urls)) = &app.next_chapter_cache {
+                                                            if cached_id == &next_chap.id {
+                                                                // Cache hit! Instantly load it
+                                                                let urls_clone = cached_urls.clone();
+                                                                app.next_chapter_cache = None;
+                                                                app.popup_message = Some(format!("Loading {}...", next_chap.title));
+                                                                // Need to dispatch an event to self to load it, or just do what AppEvent::ReaderPagesLoaded does
+                                                                // Since we can't emit AppEvent directly here easily without event_tx, we'll just trigger LoadReader which handles the cache transparently if we modify it, 
+                                                                // Wait, I can't emit AppEvent! But I CAN send Action::LoadReader!
+                                                                // To make it instant, I should update Action::LoadReader to check the cache, wait, I can't because LoadReader is in tokio::spawn.
+                                                                // Let's just create an Action::InjectCachedReader(urls)
+                                                                let _ = app.action_tx.send(Action::InjectCachedReader(urls_clone)).await;
+                                                            } else {
+                                                                if let Some(manga) = &app.selected_manga {
+                                                                    let _ = app.action_tx.send(Action::LoadReader(manga.title.clone(), next_chap.title.clone(), next_chap.id.clone())).await;
+                                                                }
+                                                            }
+                                                        } else {
+                                                            if let Some(manga) = &app.selected_manga {
+                                                                let _ = app.action_tx.send(Action::LoadReader(manga.title.clone(), next_chap.title.clone(), next_chap.id.clone())).await;
+                                                            }
+                                                        }
+                                                    }
+                                                    continue;
+                                                }
                                             }
-                                            app.popup_message = Some("End of Chapter!".to_string());
+                                            app.popup_message = Some("End of Manga!".to_string());
                                             app.popup_timeout = if app.config.notification_timeout_secs == 0 { None } else { Some(app.config.notification_timeout_secs * 20) };
                                             app.pet_level += 1;
                                             app.current_screen = CurrentScreen::MangaDetails;
@@ -1053,7 +1176,7 @@ where
                                     }
                                 }
                             }
-                            KeyCode::Right => {
+                            KeyCode::Char('l') | KeyCode::Right => {
                                 if !app.reader_loading {
                                     if app.current_page + 1 < app.reader_pages.len() {
                                         app.current_page += 1;
@@ -1082,7 +1205,7 @@ where
                                     }
                                 }
                             }
-                            KeyCode::Left => {
+                            KeyCode::Char('h') | KeyCode::Left => {
                                 if !app.reader_loading && app.current_page > 0 {
                                     app.current_page -= 1;
                                     app.reader_scroll_y = 0;
@@ -1094,7 +1217,7 @@ where
                                     }
                                 }
                             }
-                            KeyCode::Up => {
+                            KeyCode::Char('k') | KeyCode::Up => {
                                 if !app.reader_loading && app.current_page < app.reader_images.len() && app.reader_images[app.current_page].is_some() {
                                     let img = app.reader_images[app.current_page].as_ref().unwrap();
                                     let iw = img.width() as f32;
@@ -1124,7 +1247,7 @@ where
                                     app.processed_image_cache = None;
                                 }
                             }
-                            KeyCode::Down => {
+                            KeyCode::Char('j') | KeyCode::Down => {
                                 if !app.reader_loading && app.current_page < app.reader_images.len() && app.reader_images[app.current_page].is_some() {
                                     let img = app.reader_images[app.current_page].as_ref().unwrap();
                                         let iw = img.width() as f32;
@@ -1178,6 +1301,11 @@ where
                             KeyCode::Char('G') => {
                                 app.glitch_mode = !app.glitch_mode;
                                 app.processed_image_cache = None;
+                            }
+                            KeyCode::Char('b') => {
+                                if let Some(manga) = &app.selected_manga {
+                                    let _ = app.action_tx.send(Action::ToggleBookmark(manga.id.clone(), manga.title.clone())).await;
+                                }
                             }
                             _ => {}
                         },
@@ -1239,7 +1367,12 @@ where
                         app.popup_timeout = if app.config.notification_timeout_secs == 0 { None } else { Some(app.config.notification_timeout_secs * 20) };
                         app.download_status = None;
                         
-                        
+                        // Process the next item in the queue if any
+                        if let Some((next_title, next_ch, next_id)) = app.download_queue.pop_front() {
+                            let _ = app.action_tx.send(Action::DownloadChapter(next_title, next_ch, next_id)).await;
+                        } else {
+                            app.is_downloading = false;
+                        }
                         
                         // Refresh the downloads tab
                         let _ = app.action_tx.try_send(Action::LoadDownloads);
@@ -1271,12 +1404,24 @@ where
                             let to_preload: Vec<(usize, String)> = app.reader_pages.iter().enumerate().map(|(i, url)| (i, url.clone())).collect();
                             let _ = app.action_tx.send(Action::PreloadPages(to_preload, new_token)).await;
                             app.reader_loading = true; // Wait for the first image to decode
+                            
+                            // Trigger prefetching for the next chronological chapter
+                            if let Some(i) = app.chapter_list_state.selected() {
+                                if i > 0 {
+                                    if let Some(next_chap) = app.chapters.get(i - 1) {
+                                        let _ = app.action_tx.send(Action::PreloadNextChapter(next_chap.id.clone())).await;
+                                    }
+                                }
+                            }
                         } else {
                             app.reader_loading = false;
                             app.popup_message = Some("No pages found for this chapter.".to_string());
                             app.popup_timeout = if app.config.notification_timeout_secs == 0 { None } else { Some(app.config.notification_timeout_secs * 20) };
                             app.current_screen = CurrentScreen::MangaDetails;
                         }
+                    }
+                    AppEvent::NextChapterPreloaded(chapter_id, urls) => {
+                        app.next_chapter_cache = Some((chapter_id, urls));
                     }
                     AppEvent::PagePreloaded(index, _url, local_path) => {
                         if index < app.reader_pages.len() {

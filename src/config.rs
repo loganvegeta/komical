@@ -17,6 +17,8 @@ pub struct KomicalConfig {
     pub network_timeout_secs: u64,
     /// Notification timeout in seconds. 0 means infinite (until keypress) (default: 2)
     pub notification_timeout_secs: u64,
+    /// Path to a local MP3 file for background audio
+    pub local_music_path: String,
 }
 
 impl Default for KomicalConfig {
@@ -29,6 +31,7 @@ impl Default for KomicalConfig {
             concurrent_downloads: 4,
             network_timeout_secs: 15,
             notification_timeout_secs: 2,
+            local_music_path: "".to_string(),
         }
     }
 }

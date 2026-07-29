@@ -19,9 +19,14 @@ pub struct ChapterData {
     pub title: String,
 }
 
+use std::sync::Arc;
+use tokio::sync::RwLock;
+use std::collections::HashMap;
+
 #[derive(Clone)]
 pub struct MangapillClient {
     client: Client,
+    cache: Arc<RwLock<HashMap<String, String>>>,
 }
 
 impl MangapillClient {
@@ -34,17 +39,35 @@ impl MangapillClient {
             .timeout(timeout)
             .gzip(true)
             .brotli(true)
+            .http2_prior_knowledge()
+            .pool_idle_timeout(None)
+            .pool_max_idle_per_host(50)
             .tcp_keepalive(std::time::Duration::from_secs(60))
-            .pool_max_idle_per_host(10)
             .build()
             .unwrap_or_else(|_| Client::new());
-        Self { client }
+        Self { 
+            client,
+            cache: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    async fn get_cached_html(&self, url: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
+        {
+            let cache = self.cache.read().await;
+            if let Some(cached) = cache.get(url) {
+                return Ok(cached.clone());
+            }
+        }
+        let html = self.client.get(url).send().await?.text().await?;
+        let mut cache = self.cache.write().await;
+        cache.insert(url.to_string(), html.clone());
+        Ok(html)
     }
 
     pub async fn search_manga(&self, query: &str, filter: &str) -> Result<Vec<MangaData>, Box<dyn Error + Send + Sync>> {
         let genre_param = if !filter.starts_with("Any") { format!("&genre={}", filter.to_lowercase()) } else { "".to_string() };
         let url = format!("https://mangapill.com/search?q={}{}", urlencoding::encode(query), genre_param);
-        let html = self.client.get(&url).send().await?.text().await?;
+        let html = self.get_cached_html(&url).await?;
         let document = Html::parse_document(&html);
         
         let card_sel = Selector::parse("div.my-3.grid > div").unwrap();
@@ -87,7 +110,7 @@ impl MangapillClient {
 
     pub async fn get_latest_manga(&self) -> Result<Vec<MangaData>, Box<dyn Error + Send + Sync>> {
         let url = "https://mangapill.com/";
-        let html = self.client.get(url).send().await?.text().await?;
+        let html = self.get_cached_html(url).await?;
         let document = Html::parse_document(&html);
         
         let card_sel = Selector::parse("div.rounded").unwrap();
@@ -218,8 +241,15 @@ impl MangapillClient {
     }
 
     pub async fn download_cover(&self, cover_url: &str) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
-        let res = self.client.get(cover_url).header("Referer", "https://mangapill.com/").send().await?.bytes().await?;
-        Ok(res.to_vec())
+        for _ in 0..3 {
+            if let Ok(res) = self.client.get(cover_url).header("Referer", "https://mangapill.com/").send().await {
+                if let Ok(bytes) = res.bytes().await {
+                    return Ok(bytes.to_vec());
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        Err("Failed to download cover after 3 retries".into())
     }
 
     pub async fn get_chapter_pages(&self, chapter_id: &str) -> Result<Vec<String>, Box<dyn Error + Send + Sync>> {
@@ -239,7 +269,14 @@ impl MangapillClient {
     }
 
     pub async fn download_page(&self, url: &str) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
-        let res = self.client.get(url).header("Referer", "https://mangapill.com/").send().await?.bytes().await?;
-        Ok(res.to_vec())
+        for _ in 0..3 {
+            if let Ok(res) = self.client.get(url).header("Referer", "https://mangapill.com/").send().await {
+                if let Ok(bytes) = res.bytes().await {
+                    return Ok(bytes.to_vec());
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        Err("Failed to download page after 3 retries".into())
     }
 }
