@@ -18,6 +18,7 @@ pub struct Particle {
 }
 #[derive(PartialEq)]
 pub enum CurrentScreen {
+    Splash,
     Main,
     MangaDetails,
     Reader,
@@ -28,15 +29,18 @@ pub enum CurrentScreen {
 pub enum InputMode {
     Normal,
     Editing,
+    MusicPath,
 }
 
 pub enum Action {
     Search(String, String), // query, filter
     FetchCover(String), // cover_url
     BookmarkManga(String, String), // id, title
+    RemoveBookmark(String), // id
     LoadBookmarks,
-    ToggleChapterRead(String, String, bool), // manga_id, chapter_id, read_state
-    ToggleChaptersRead(String, Vec<String>, bool), // manga_id, chapter_ids, read_state
+    LoadHistory,
+    ToggleChapterRead(String, String, String, bool), // manga_id, manga_title, chapter_id, read_state
+    ToggleChaptersRead(String, String, Vec<String>, bool), // manga_id, manga_title, chapter_ids, read_state
     LoadReadHistory(String), // manga_id
     DownloadChapter(String, String, String), // manga_title, chapter_num, chapter_id
     LoadReader(String, String, String), // manga_title, chapter_title, chapter_id
@@ -46,6 +50,8 @@ pub enum Action {
     DeleteDownload(String, String), // manga_title, chapter_title
     LoadDownloads, // Scan local downloads folder
     LoadLatest, // Load latest updates
+    ExportBookmarks,
+    ImportBookmarks,
 }
 
 pub enum AppEvent {
@@ -53,11 +59,14 @@ pub enum AppEvent {
     CoverDownloaded(Vec<u8>),
     SettingsImagesLoaded(Vec<image::DynamicImage>),
     BookmarksLoaded(Vec<Bookmark>),
+    HistoryLoaded(Vec<Bookmark>),
     ChaptersLoaded(Vec<ChapterData>),
+    TotalChaptersReadLoaded(u32),
     ReadHistoryLoaded(HashSet<String>),
     DownloadProgress(usize, usize), // completed, total
     DownloadComplete(String, String), // manga_title, chapter_title
     DownloadError(String),
+    PopupMessage(String),
     ReaderPagesLoaded(Vec<String>), // urls
     DownloadsLoaded(Vec<String>), // list of downloaded paths
     PagePreloaded(usize, String, String), // index, remote url -> local temp file path
@@ -113,21 +122,27 @@ pub struct App {
     pub search_filter: String,
     pub settings_images: Vec<image::DynamicImage>,
     pub settings_image_cache: Option<(u16, u16, Vec<StatefulProtocol>)>,
-    pub filter_popup_open: bool,
-    pub filter_popup_selected: usize,
+
     pub particles: Vec<Particle>,
     pub zen_mode: bool,
     pub night_mode: bool,
     pub offline_mode: bool,
     pub glitch_mode: bool,
     pub pet_level: u32,
+    pub total_chapters_read: u32,
+    pub history: Vec<Bookmark>,
+    pub history_list_state: ratatui::widgets::ListState,
+    pub music_input_open: bool,
+    pub music_input_value: String,
+    pub filter_list_state: ratatui::widgets::ListState,
+    pub pending_manga_id: Option<String>,
 }
 
 impl App {
     pub fn new(action_tx: mpsc::Sender<Action>) -> Self {
         let config = KomicalConfig::load();
         Self {
-            current_screen: CurrentScreen::Main,
+            current_screen: CurrentScreen::Splash,
             input_mode: InputMode::Normal,
             search_query: String::new(),
             active_pane: 1, // 1 for Menu, 2 for Search Results
@@ -167,8 +182,7 @@ impl App {
             settings_images: Vec::new(),
             settings_image_cache: None,
             processed_image_cache: None,
-            filter_popup_open: false,
-            filter_popup_selected: 0,
+
             particles: (0..60).map(|i| Particle {
                 x: ((i * 37) % 150) as f32,
                 y: ((i * 13) % 40) as f32,
@@ -182,6 +196,13 @@ impl App {
             offline_mode: false,
             glitch_mode: false,
             pet_level: 1,
+            total_chapters_read: 0,
+            history: Vec::new(),
+            history_list_state: ratatui::widgets::ListState::default(),
+            music_input_open: false,
+            music_input_value: String::new(),
+            filter_list_state: ratatui::widgets::ListState::default(),
+            pending_manga_id: None,
         }
     }
     

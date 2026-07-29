@@ -1,7 +1,8 @@
 use rusqlite::{params, Connection, Result};
 use crate::config::KomicalConfig;
+use serde::{Serialize, Deserialize};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
     pub manga_id: String,
     pub title: String,
@@ -33,20 +34,24 @@ impl DbClient {
             "CREATE TABLE IF NOT EXISTS read_chapters (
                 manga_id TEXT NOT NULL,
                 chapter_id TEXT NOT NULL,
+                manga_title TEXT NOT NULL DEFAULT 'Unknown',
                 read_at DATETIME DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (manga_id, chapter_id)
             )",
             [],
         )?;
+        
+        // Ensure migration for existing DB
+        let _ = conn.execute("ALTER TABLE read_chapters ADD COLUMN manga_title TEXT NOT NULL DEFAULT 'Unknown'", []);
 
         Ok(Self { conn })
     }
 
-    pub fn mark_chapter_read(&self, manga_id: &str, chapter_id: &str, read: bool) -> Result<()> {
+    pub fn mark_chapter_read(&self, manga_id: &str, manga_title: &str, chapter_id: &str, read: bool) -> Result<()> {
         if read {
             self.conn.execute(
-                "INSERT OR IGNORE INTO read_chapters (manga_id, chapter_id) VALUES (?1, ?2)",
-                params![manga_id, chapter_id],
+                "INSERT OR IGNORE INTO read_chapters (manga_id, chapter_id, manga_title) VALUES (?1, ?2, ?3)",
+                params![manga_id, chapter_id, manga_title],
             )?;
         } else {
             self.conn.execute(
@@ -57,15 +62,15 @@ impl DbClient {
         Ok(())
     }
 
-    pub fn mark_chapters_read_batch(&self, manga_id: &str, chapter_ids: Vec<String>, read: bool) -> Result<()> {
+    pub fn mark_chapters_read_batch(&self, manga_id: &str, manga_title: &str, chapter_ids: Vec<String>, read: bool) -> Result<()> {
         let mut stmt = if read {
-            self.conn.prepare("INSERT OR IGNORE INTO read_chapters (manga_id, chapter_id) VALUES (?1, ?2)")?
+            self.conn.prepare("INSERT OR IGNORE INTO read_chapters (manga_id, chapter_id, manga_title) VALUES (?1, ?2, ?3)")?
         } else {
             self.conn.prepare("DELETE FROM read_chapters WHERE manga_id = ?1 AND chapter_id = ?2")?
         };
 
         for chapter_id in chapter_ids {
-            stmt.execute(params![manga_id, chapter_id])?;
+            stmt.execute(params![manga_id, chapter_id, manga_title])?;
         }
         Ok(())
     }
@@ -85,8 +90,16 @@ impl DbClient {
 
     pub fn add_bookmark(&self, manga_id: &str, title: &str) -> Result<()> {
         self.conn.execute(
-            "INSERT OR REPLACE INTO bookmarks (manga_id, title) VALUES (?1, ?2)",
+            "INSERT OR REPLACE INTO bookmarks (manga_id, title, added_at) VALUES (?1, ?2, datetime('now'))",
             params![manga_id, title],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_bookmark(&self, manga_id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM bookmarks WHERE manga_id = ?1",
+            params![manga_id],
         )?;
         Ok(())
     }
@@ -107,5 +120,35 @@ impl DbClient {
             }
         }
         Ok(bookmarks)
+    }
+
+    pub fn get_history(&self) -> Result<Vec<Bookmark>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT manga_id, manga_title, MAX(read_at) as last_read 
+             FROM read_chapters 
+             WHERE manga_title != 'Unknown' 
+             GROUP BY manga_id, manga_title 
+             ORDER BY last_read DESC LIMIT 50"
+        )?;
+        let history_iter = stmt.query_map([], |row| {
+            Ok(Bookmark {
+                manga_id: row.get(0)?,
+                title: row.get(1)?,
+            })
+        })?;
+        
+        let mut history = Vec::new();
+        for h in history_iter {
+            if let Ok(item) = h {
+                history.push(item);
+            }
+        }
+        Ok(history)
+    }
+
+    pub fn get_total_chapters_read(&self) -> Result<u32> {
+        let mut stmt = self.conn.prepare("SELECT COUNT(*) FROM read_chapters")?;
+        let count: u32 = stmt.query_row([], |row| row.get(0))?;
+        Ok(count)
     }
 }
