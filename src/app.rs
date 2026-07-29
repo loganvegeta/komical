@@ -1,9 +1,9 @@
-use crate::api::{MangaData, ChapterData};
+use crate::api::{ChapterData, MangaData};
 use crate::config::KomicalConfig;
 use crate::db::Bookmark;
-use tokio::sync::mpsc;
-use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::picker::Picker;
+use ratatui_image::protocol::StatefulProtocol;
+use tokio::sync::mpsc;
 
 use ratatui::widgets::ListState;
 use std::collections::HashSet;
@@ -13,7 +13,6 @@ pub struct Particle {
     pub y: f32,
     pub speed_x: f32,
     pub speed_y: f32,
-    pub char: char,
     pub phase: f32,
 }
 #[derive(PartialEq)]
@@ -34,24 +33,27 @@ pub enum InputMode {
 }
 
 pub enum Action {
-    Search(String, String), // query, filter
-    FetchCover(String), // cover_url
+    Search(String, String),         // query, filter
+    FetchCover(String),             // cover_url
     ToggleBookmark(String, String), // id, title
     LoadBookmarks,
     LoadHistory,
     ToggleChapterRead(String, String, String, bool), // manga_id, manga_title, chapter_id, read_state
     ToggleChaptersRead(String, String, Vec<String>, bool), // manga_id, manga_title, chapter_ids, read_state
-    LoadReadHistory(String), // manga_id
-    PreloadNextChapter(String), // chapter_id
-    DownloadChapter(String, String, String), // manga_title, chapter_num, chapter_id
-    LoadReader(String, String, String), // manga_title, chapter_title, chapter_id
-    InjectCachedReader(Vec<String>), // urls
-    LoadPageImage(usize, String), // index, local file path
-    PreloadPages(Vec<(usize, String)>, std::sync::Arc<std::sync::atomic::AtomicBool>), // index, urls to download to temp files
-    LoadMangaDetails(String), // manga_id from library
-    DeleteDownload(String, String), // manga_title, chapter_title
-    LoadDownloads, // Scan local downloads folder
-    LoadLatest, // Load latest updates
+    LoadReadHistory(String),                               // manga_id
+    PreloadNextChapter(String),                            // chapter_id
+    PreloadNextChapterFull(String, String, String), // manga_title, chapter_title, chapter_id — downloads pages + images to cache
+    DownloadChapter(String, String, String),        // manga_title, chapter_num, chapter_id
+    LoadReader(String, String, String),             // manga_title, chapter_title, chapter_id
+    InjectCachedReader(Vec<String>),                // urls
+    PreloadPages(
+        Vec<(usize, String)>,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ), // index, urls to download to temp files
+    LoadMangaDetails(String),                       // manga_id from library
+    DeleteDownload(String, String),                 // manga_title, chapter_title
+    LoadDownloads,                                  // Scan local downloads folder
+    LoadLatest,                                     // Load latest updates
     ExportBookmarks,
     ImportBookmarks,
 }
@@ -65,22 +67,26 @@ pub enum AudioCommand {
 pub enum AppEvent {
     SearchResults(Vec<MangaData>),
     CoverDownloaded(Vec<u8>),
-    SettingsImagesLoaded(Vec<image::DynamicImage>),
     BookmarksLoaded(Vec<Bookmark>),
     HistoryLoaded(Vec<Bookmark>),
     ChaptersLoaded(Vec<ChapterData>),
-    TotalChaptersReadLoaded(u32),
     ReadHistoryLoaded(HashSet<String>),
-    DownloadProgress(usize, usize), // completed, total
+    DownloadProgress(usize, usize),   // completed, total
     DownloadComplete(String, String), // manga_title, chapter_title
     DownloadError(String),
     PopupMessage(String),
-    ReaderPagesLoaded(Vec<String>), // urls
-    DownloadsLoaded(Vec<String>), // list of downloaded paths
-    PagePreloaded(usize, String, String), // index, remote url -> local temp file path
+    ReaderPagesLoaded(Vec<String>),              // urls
+    DownloadsLoaded(Vec<String>),                // list of downloaded paths
+    PagePreloaded(usize, String, String),        // index, remote url -> local temp file path
     PageImageLoaded(usize, image::DynamicImage), // index, img
     MangaDetailsLoaded(MangaData),
     NextChapterPreloaded(String, Vec<String>), // chapter_id, urls
+    NextChapterFullyPreloaded(
+        String,
+        String,
+        Vec<String>,
+        Vec<Option<image::DynamicImage>>,
+    ), // chapter_id, chapter_title, local_paths, decoded images
     Tick,
 }
 
@@ -99,7 +105,7 @@ pub struct App {
     pub picker: Picker,
     pub search_list_state: ListState,
     pub library_list_state: ListState,
-    
+
     // Manga Details state
     pub selected_manga: Option<MangaData>,
     pub chapters: Vec<ChapterData>,
@@ -129,8 +135,6 @@ pub struct App {
     pub tick_count: u64,
     pub processed_image_cache: Option<(u16, u16, u32, f32, String, bool, StatefulProtocol)>,
     pub search_filter: String,
-    pub settings_images: Vec<image::DynamicImage>,
-    pub settings_image_cache: Option<(u16, u16, Vec<StatefulProtocol>)>,
 
     pub particles: Vec<Particle>,
     pub zen_mode: bool,
@@ -149,9 +153,19 @@ pub struct App {
     pub is_music_playing: bool,
     pub command_input: String,
     pub next_chapter_cache: Option<(String, Vec<String>)>,
-    pub is_prefetching: bool,
     pub download_queue: std::collections::VecDeque<(String, String, String)>, // (manga_title, chapter_num, chapter_id)
     pub is_downloading: bool,
+    // Next-chapter auto-loading state
+    pub next_chapter_images: Option<(
+        String,
+        String,
+        Vec<String>,
+        Vec<Option<image::DynamicImage>>,
+    )>, // (chapter_id, chapter_title, local_paths, images)
+    pub next_chapter_preloading: bool,
+    pub prefetch_triggered: bool,
+    pub reader_chapter_title: Option<String>,
+    pub reader_manga_title: Option<String>,
 }
 
 impl App {
@@ -195,18 +209,17 @@ impl App {
             downloaded_files: Vec::new(),
             config,
             search_filter: "Any".to_string(),
-            settings_images: Vec::new(),
-            settings_image_cache: None,
             processed_image_cache: None,
 
-            particles: (0..60).map(|i| Particle {
-                x: ((i * 37) % 150) as f32,
-                y: ((i * 13) % 40) as f32,
-                speed_x: (((i * 7) % 10) as f32 / 10.0) + 0.2,
-                speed_y: (((i * 11) % 10) as f32 / 20.0) + 0.1,
-                char: if i % 2 == 0 { '✿' } else { '🌸' },
-                phase: (i as f32) * 0.5,
-            }).collect(),
+            particles: (0..60)
+                .map(|i| Particle {
+                    x: ((i * 37) % 150) as f32,
+                    y: ((i * 13) % 40) as f32,
+                    speed_x: (((i * 7) % 10) as f32 / 10.0) + 0.2,
+                    speed_y: (((i * 11) % 10) as f32 / 20.0) + 0.1,
+                    phase: (i as f32) * 0.5,
+                })
+                .collect(),
             zen_mode: false,
             night_mode: false,
             offline_mode: false,
@@ -223,43 +236,79 @@ impl App {
             is_music_playing: false,
             command_input: String::new(),
             next_chapter_cache: None,
-            is_prefetching: false,
             download_queue: std::collections::VecDeque::new(),
             is_downloading: false,
+            next_chapter_images: None,
+            next_chapter_preloading: false,
+            prefetch_triggered: false,
+            reader_chapter_title: None,
+            reader_manga_title: None,
         }
     }
-    
+
     pub fn next_search_result(&mut self) {
-        if self.search_results.is_empty() { return; }
+        if self.search_results.is_empty() {
+            return;
+        }
         let i = match self.search_list_state.selected() {
-            Some(i) => if i >= self.search_results.len() - 1 { 0 } else { i + 1 },
+            Some(i) => {
+                if i >= self.search_results.len() - 1 {
+                    0
+                } else {
+                    i + 1
+                }
+            }
             None => 0,
         };
         self.search_list_state.select(Some(i));
     }
 
     pub fn previous_search_result(&mut self) {
-        if self.search_results.is_empty() { return; }
+        if self.search_results.is_empty() {
+            return;
+        }
         let i = match self.search_list_state.selected() {
-            Some(i) => if i == 0 { self.search_results.len() - 1 } else { i - 1 },
+            Some(i) => {
+                if i == 0 {
+                    self.search_results.len() - 1
+                } else {
+                    i - 1
+                }
+            }
             None => 0,
         };
         self.search_list_state.select(Some(i));
     }
 
     pub fn next_chapter(&mut self) {
-        if self.chapters.is_empty() { return; }
+        if self.chapters.is_empty() {
+            return;
+        }
         let i = match self.chapter_list_state.selected() {
-            Some(i) => if i >= self.chapters.len() - 1 { 0 } else { i + 1 },
+            Some(i) => {
+                if i >= self.chapters.len() - 1 {
+                    0
+                } else {
+                    i + 1
+                }
+            }
             None => 0,
         };
         self.chapter_list_state.select(Some(i));
     }
 
     pub fn previous_chapter(&mut self) {
-        if self.chapters.is_empty() { return; }
+        if self.chapters.is_empty() {
+            return;
+        }
         let i = match self.chapter_list_state.selected() {
-            Some(i) => if i == 0 { self.chapters.len() - 1 } else { i - 1 },
+            Some(i) => {
+                if i == 0 {
+                    self.chapters.len() - 1
+                } else {
+                    i - 1
+                }
+            }
             None => 0,
         };
         self.chapter_list_state.select(Some(i));

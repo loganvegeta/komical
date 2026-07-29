@@ -1,0 +1,59 @@
+KOMICAL IMPROVEMENT IDEAS
+=========================
+
+High impact
+-----------
+1. Reading-position resume
+   Save the current chapter, page, scroll offset, zoom, and view mode so a title
+   opens exactly where the reader stopped.
+
+2. Automatic retry and offline recovery
+   Retry failed image requests with backoff, show which pages failed, and let the
+   reader retry one page without reloading the whole chapter.
+
+3. Download manager
+   Add pause, resume, cancel, retry, storage-size estimates, queue reordering, and
+   a clear per-chapter progress display.
+
+4. Library cover grid
+   Offer an optional cover-art grid with sort controls for recently read, newest
+   update, title, unread count, and download status.
+
+5. Update notifications
+   Check bookmarked titles for new chapters and show a single non-intrusive badge
+   in the Library instead of interrupting reading.
+
+Reader experience
+-----------------
+6. Reading direction options: left-to-right, right-to-left, and vertical strip.
+7. Two-page spread mode with automatic detection of wide/double pages.
+8. Auto-hide reader controls after a short period of inactivity.
+9. Page thumbnail scrubber for quickly jumping through a chapter.
+10. Image controls for brightness, contrast, sharpness, and background color.
+11. Configurable prefetch distance and cache-size limit.
+12. A clear chapter-end card with Next Chapter, Back to Chapters, and Reread.
+
+Organization and discovery
+--------------------------
+13. Tags, custom collections, favorites, ratings, and personal notes.
+14. Fuzzy local search across bookmarks, history, and downloads.
+15. Multi-select filters for genre, status, year, unread, and downloaded titles.
+16. Per-title unread counts and a Continue Reading shelf.
+17. Import/export for bookmarks, read history, settings, and collections.
+
+Accessibility and polish
+------------------------
+18. Remappable keyboard shortcuts and a searchable command palette.
+19. Theme files with high-contrast and color-blind-friendly presets.
+20. Responsive layouts for small terminals, including a single-pane fallback.
+21. Reduced-motion mode and an option to disable decorative effects.
+22. Contextual help that only shows shortcuts available on the current screen.
+
+Reliability and privacy
+-----------------------
+23. Background cache cleanup with a visible storage quota.
+24. Database backup, integrity checking, and one-click restore.
+25. Structured error log and diagnostics export with private paths redacted.
+26. Request throttling controls and clear source availability/status reporting.
+27. Automated tests for chapter ordering, end-of-chapter transitions, downloads,
+    history updates, malformed configuration, and tiny-terminal rendering.

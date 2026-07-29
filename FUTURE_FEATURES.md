@@ -1,22 +1,40 @@
-# Komical - Future Features Roadmap 🚀
+# Komical: Future UI & UX Enhancements
 
-Here is a brainstormed list of potential features to make Komical the ultimate TUI manga reader:
+While Komical now features a premium "Midnight Sakura" aesthetic and a high-resolution reader progress HUD, there are several advanced features that could elevate it to a professional-grade manga reading application.
 
-## 🌐 Integrations & Sync
-* **AniList / MyAnimeList Sync:** Automatically sync reading progress, ratings, and plan-to-read lists with external tracking services.
-* **Discord Rich Presence:** Show off what manga you're currently reading to your friends on Discord ("Reading *Berserk* - Chapter 364 on Komical").
-* **Multi-Source Scraping:** Expand the search API to query multiple manga sites (MangaDex, MangaNato, etc.) simultaneously and aggregate the results.
+Here is a curated list of future changes that can be made:
 
-## 🎨 UI & Customization
-* **Dynamic Theme Engine:** Move the hardcoded Cyberpunk/Noir colors into `config.toml`, allowing users to create, save, and load their own custom `.json` themes.
-* **Terminal Graphics Protocols:** Implement Sixels or the Kitty Graphics Protocol to render ultra-high-resolution, true-color manga pages directly in the terminal, bypassing standard half-block rendering.
-* **TUI Audio Visualizer:** Add a real-time frequency spectrum visualizer (bars bouncing to the music) at the bottom of the screen when local music is playing.
+## 1. Grid View for Library & Search
+- **Current State**: Manga are displayed in a standard vertical text list.
+- **Enhancement**: Implement a `Grid` or `Wrap` layout to display thumbnail images (covers) of the manga in the Library and Search tabs, similar to Netflix or Crunchyroll.
+- **Why**: Visual browsing is significantly faster and more appealing for media like manga than text-based lists.
 
-## 📖 Reader Enhancements
-* **Double Page Spreads:** Intelligently detect wide images and format them correctly for horizontal landscape viewing.
-* **Pre-fetching / Caching:** Silently download the *next* chapter in the background while the user is reading the current one for zero-latency page turns.
-* **Vim-like Keybindings:** Full support for `h`, `j`, `k`, `l` navigation and command-mode (`:wq`) for power users.
+## 2. Fuzzy Searching & Smart Filtering
+- **Current State**: Search requires exact matches (though handled by the backend) and filtering is limited to basic categories.
+- **Enhancement**: Add a local fuzzy finder (like `fzf`) for the Library and downloaded files. Include multi-tag filtering (e.g., "Action + Romance - Harem") to easily sort through large bookmarks.
+- **Why**: Makes finding specific titles in a massive library instant and frictionless.
 
-## 💾 Offline & System
-* **Advanced Download Manager:** A dedicated background queue for downloading entire volumes for offline reading, complete with TUI progress bars.
-* **Local Manga Library:** Support for reading `.cbz`, `.cbr`, and `.zip` manga archives stored locally on the user's hard drive.
+## 3. Smooth UI Animations & Transitions
+- **Current State**: Switching tabs or opening popups happens instantly with hard cuts.
+- **Enhancement**: Introduce basic easing functions for UI elements. For example, slide-in menus, fading popups, or a soft pulsing glow on the currently selected item.
+- **Why**: Micro-animations drastically improve the perceived quality and "premium feel" of an application.
+
+## 4. Advanced Reader HUD Toggle
+- **Current State**: The reader HUD (progress bar and chapter info) is visible unless Zen Mode is explicitly triggered, taking up screen space.
+- **Enhancement**: Implement an "Auto-Hide HUD" that fades out after 3 seconds of inactivity (no key presses) and reappears instantly when a key is pressed.
+- **Why**: Maximizes screen real estate for reading while keeping information accessible.
+
+## 5. Customizable Themes Engine
+- **Current State**: The theme is hardcoded to "Midnight Sakura".
+- **Enhancement**: Move color definitions (BG_COLOR, TITLE_COLOR, etc.) into the `KomicalConfig` struct. Allow users to load `.toml` theme files (e.g., `synthwave.toml`, `tokyo_night.toml`, `dracula.toml`).
+- **Why**: Personalization is highly valued in TUI (Terminal User Interface) applications.
+
+## 6. Dynamic Visualizer for Background Audio
+- **Current State**: The audio visualizer in the footer uses a simple math-based sine wave.
+- **Enhancement**: Connect the visualizer to the actual FFT (Fast Fourier Transform) audio data of the playing track using a library like `cpal` or `rodio`'s advanced features.
+- **Why**: Creates a genuinely reactive aesthetic that matches the music perfectly.
+
+## 7. Command Palette
+- **Current State**: Shortcuts are scattered across keys, and users must refer to the settings pane to remember them.
+- **Enhancement**: Pressing `Ctrl+P` opens a fuzzy-searchable Command Palette (e.g., `> Mark chapter read`, `> Toggle Zen Mode`, `> Change Theme`) which executes the action.
+- **Why**: The modern standard for developer-centric applications, removing the need to memorize complex keybindings.

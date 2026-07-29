@@ -1,26 +1,26 @@
+use crossterm::event::EventStream;
 use crossterm::{
     event::{DisableMouseCapture, EnableMouseCapture, Event, KeyCode},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
+use futures::StreamExt;
 use ratatui::{
-    backend::{Backend, CrosstermBackend},
     Terminal,
+    backend::{Backend, CrosstermBackend},
 };
 use std::{error::Error, io};
-use futures::StreamExt;
-use crossterm::event::EventStream;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-mod app;
-mod ui;
 mod api;
-mod db;
+mod app;
 mod config;
+mod db;
+mod ui;
 
-use app::{App, CurrentScreen, Action, AppEvent};
 use api::MangapillClient;
+use app::{Action, App, AppEvent, CurrentScreen};
 use db::DbClient;
 
 #[tokio::main]
@@ -37,24 +37,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let client = MangapillClient::new();
     let db = DbClient::new()?;
     let event_tx_clone = event_tx.clone();
-    
+
     // Cleanup temp cache directory on startup
     let temp_dir = std::env::temp_dir().join("komical_cache");
     if temp_dir.exists() {
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
-    
+
     // Load initial bookmarks and downloads
     let _ = action_tx.send(Action::LoadBookmarks).await;
     let _ = action_tx.send(Action::LoadDownloads).await;
     let _ = action_tx.send(Action::LoadLatest).await;
     let total_chapters = db.get_total_chapters_read().unwrap_or(0);
-    
+
     let config = config::KomicalConfig::load();
     let local_music_path = config.local_music_path.clone();
-    
+
     let (audio_tx, audio_rx) = std::sync::mpsc::channel::<crate::app::AudioCommand>();
-    
+
     std::thread::spawn(move || {
         if let Ok((_stream, stream_handle)) = rodio::OutputStream::try_default() {
             if let Ok(sink) = rodio::Sink::try_new(&stream_handle) {
@@ -64,7 +64,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             crate::app::AudioCommand::Play(path) => {
                                 sink.stop();
                                 if let Ok(file) = std::fs::File::open(&path) {
-                                    if let Ok(source) = rodio::Decoder::new(std::io::BufReader::new(file)) {
+                                    if let Ok(source) =
+                                        rodio::Decoder::new(std::io::BufReader::new(file))
+                                    {
                                         use rodio::Source;
                                         sink.append(source.repeat_infinite());
                                         sink.play();
@@ -92,7 +94,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if !local_music_path.is_empty() {
         let _ = audio_tx.send(crate::app::AudioCommand::Play(local_music_path));
     }
-    
+
     tokio::spawn(async move {
         while let Some(action) = action_rx.recv().await {
             match action {
@@ -150,38 +152,56 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 Action::ToggleChapterRead(manga_id, manga_title, chapter_id, read_state) => {
                     let _ = db.mark_chapter_read(&manga_id, &manga_title, &chapter_id, read_state);
                     if let Ok(read_history) = db.get_read_chapters(&manga_id) {
-                        let _ = event_tx_clone.send(AppEvent::ReadHistoryLoaded(read_history)).await;
+                        let _ = event_tx_clone
+                            .send(AppEvent::ReadHistoryLoaded(read_history))
+                            .await;
                     }
                 }
                 Action::ToggleChaptersRead(manga_id, manga_title, chapter_ids, read_state) => {
-                    let _ = db.mark_chapters_read_batch(&manga_id, &manga_title, chapter_ids, read_state);
+                    let _ = db.mark_chapters_read_batch(
+                        &manga_id,
+                        &manga_title,
+                        chapter_ids,
+                        read_state,
+                    );
                     if let Ok(read_history) = db.get_read_chapters(&manga_id) {
-                        let _ = event_tx_clone.send(AppEvent::ReadHistoryLoaded(read_history)).await;
+                        let _ = event_tx_clone
+                            .send(AppEvent::ReadHistoryLoaded(read_history))
+                            .await;
                     }
                 }
                 Action::LoadReadHistory(manga_id) => {
                     if let Ok(read_history) = db.get_read_chapters(&manga_id) {
-                        let _ = event_tx_clone.send(AppEvent::ReadHistoryLoaded(read_history)).await;
+                        let _ = event_tx_clone
+                            .send(AppEvent::ReadHistoryLoaded(read_history))
+                            .await;
                     }
                 }
                 Action::ExportBookmarks => {
                     if let Ok(bmarks) = db.get_bookmarks() {
                         if let Ok(json) = serde_json::to_string_pretty(&bmarks) {
                             let _ = std::fs::write("bookmarks.json", json);
-                            let _ = event_tx_clone.send(AppEvent::PopupMessage("Bookmarks exported to bookmarks.json!".to_string())).await;
+                            let _ = event_tx_clone
+                                .send(AppEvent::PopupMessage(
+                                    "Bookmarks exported to bookmarks.json!".to_string(),
+                                ))
+                                .await;
                         }
                     }
                 }
                 Action::ImportBookmarks => {
                     if let Ok(json) = std::fs::read_to_string("bookmarks.json") {
-                        if let Ok(bmarks) = serde_json::from_str::<Vec<crate::db::Bookmark>>(&json) {
+                        if let Ok(bmarks) = serde_json::from_str::<Vec<crate::db::Bookmark>>(&json)
+                        {
                             for b in bmarks {
                                 let _ = db.add_bookmark(&b.manga_id, &b.title);
                             }
                             if let Ok(b) = db.get_bookmarks() {
                                 let _ = event_tx_clone.send(AppEvent::BookmarksLoaded(b)).await;
                             }
-                            let _ = event_tx_clone.send(AppEvent::PopupMessage("Bookmarks imported!".to_string())).await;
+                            let _ = event_tx_clone
+                                .send(AppEvent::PopupMessage("Bookmarks imported!".to_string()))
+                                .await;
                         }
                     }
                 }
@@ -190,21 +210,166 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     let client_clone = client.clone();
                     tokio::spawn(async move {
                         if let Ok(urls) = client_clone.get_chapter_pages(&chapter_id).await {
-                            let _ = tx.send(AppEvent::NextChapterPreloaded(chapter_id, urls)).await;
+                            let _ = tx
+                                .send(AppEvent::NextChapterPreloaded(chapter_id, urls))
+                                .await;
                         }
+                    });
+                }
+                Action::PreloadNextChapterFull(manga_title, chapter_title, chapter_id) => {
+                    let tx = event_tx_clone.clone();
+                    let client_clone = client.clone();
+                    tokio::spawn(async move {
+                        let config = config::KomicalConfig::load();
+                        // First check if chapter is downloaded locally
+                        let download_dir = config
+                            .downloads_dir()
+                            .join(&manga_title)
+                            .join(&chapter_title);
+
+                        let page_urls: Vec<String>;
+                        if download_dir.exists() && download_dir.is_dir() {
+                            let mut local_urls = Vec::new();
+                            if let Ok(entries) = std::fs::read_dir(&download_dir) {
+                                for entry in entries.filter_map(|e| e.ok()) {
+                                    if entry.path().is_file() {
+                                        if let Some(path_str) = entry.path().to_str() {
+                                            local_urls.push(path_str.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                            local_urls.sort();
+                            if !local_urls.is_empty() {
+                                page_urls = local_urls;
+                            } else {
+                                match client_clone.get_chapter_pages(&chapter_id).await {
+                                    Ok(urls) => page_urls = urls,
+                                    Err(_) => {
+                                        let _ = tx
+                                            .send(AppEvent::NextChapterFullyPreloaded(
+                                                chapter_id,
+                                                chapter_title,
+                                                Vec::new(),
+                                                Vec::new(),
+                                            ))
+                                            .await;
+                                        return;
+                                    }
+                                }
+                            }
+                        } else {
+                            match client_clone.get_chapter_pages(&chapter_id).await {
+                                Ok(urls) => page_urls = urls,
+                                Err(_) => {
+                                    let _ = tx
+                                        .send(AppEvent::NextChapterFullyPreloaded(
+                                            chapter_id,
+                                            chapter_title,
+                                            Vec::new(),
+                                            Vec::new(),
+                                        ))
+                                        .await;
+                                    return;
+                                }
+                            }
+                        }
+
+                        if page_urls.is_empty() {
+                            let _ = tx
+                                .send(AppEvent::NextChapterFullyPreloaded(
+                                    chapter_id,
+                                    chapter_title,
+                                    Vec::new(),
+                                    Vec::new(),
+                                ))
+                                .await;
+                            return;
+                        }
+
+                        let temp_dir = std::env::temp_dir().join("komical_cache");
+                        let _ = std::fs::create_dir_all(&temp_dir);
+
+                        // Download all pages to temp files and decode them
+
+                        let stream = futures::stream::iter(page_urls.into_iter().enumerate()).map(
+                            |(i, url)| {
+                                let client_inner = client_clone.clone();
+                                let temp_dir = temp_dir.clone();
+                                async move {
+                                    let is_local = std::path::Path::new(&url).exists();
+                                    let local_path = if is_local {
+                                        url.clone()
+                                    } else {
+                                        if let Ok(bytes) = client_inner.download_page(&url).await {
+                                            use std::hash::{Hash, Hasher};
+                                            let mut hasher =
+                                                std::collections::hash_map::DefaultHasher::new();
+                                            url.hash(&mut hasher);
+                                            let hash = hasher.finish();
+                                            let temp_path =
+                                                temp_dir.join(format!("{:x}.jpg", hash));
+                                            if std::fs::write(&temp_path, &bytes).is_ok() {
+                                                if let Some(path_str) = temp_path.to_str() {
+                                                    path_str.to_string()
+                                                } else {
+                                                    return (i, url, None);
+                                                }
+                                            } else {
+                                                return (i, url, None);
+                                            }
+                                        } else {
+                                            return (i, url, None);
+                                        }
+                                    };
+
+                                    let lp = local_path.clone();
+                                    let img = tokio::task::spawn_blocking(move || {
+                                        let bytes = std::fs::read(&lp).ok()?;
+                                        image::load_from_memory(&bytes).ok()
+                                    })
+                                    .await
+                                    .unwrap_or(None);
+
+                                    (i, local_path, img)
+                                }
+                            },
+                        );
+
+                        use futures::StreamExt;
+                        let mut results: Vec<(usize, String, Option<image::DynamicImage>)> = stream
+                            .buffer_unordered(config.concurrent_downloads.max(6))
+                            .collect()
+                            .await;
+                        results.sort_by_key(|(i, _, _)| *i);
+
+                        let mut final_paths = Vec::with_capacity(results.len());
+                        let mut final_images = Vec::with_capacity(results.len());
+                        for (_, path, img) in results {
+                            final_paths.push(path);
+                            final_images.push(img);
+                        }
+
+                        let _ = tx
+                            .send(AppEvent::NextChapterFullyPreloaded(
+                                chapter_id,
+                                chapter_title,
+                                final_paths,
+                                final_images,
+                            ))
+                            .await;
                     });
                 }
                 Action::DownloadChapter(manga_title, chapter_num, chapter_id) => {
                     let tx = event_tx_clone.clone();
                     let client_clone = client.clone();
-                    
+
                     tokio::spawn(async move {
                         if let Ok(urls) = client_clone.get_chapter_pages(&chapter_id).await {
                             let config = config::KomicalConfig::load();
-                            let download_dir = config.downloads_dir()
-                                .join(&manga_title)
-                                .join(&chapter_num);
-                                
+                            let download_dir =
+                                config.downloads_dir().join(&manga_title).join(&chapter_num);
+
                             if let Err(e) = std::fs::create_dir_all(&download_dir) {
                                 let _ = tx.send(AppEvent::DownloadError(e.to_string())).await;
                                 return;
@@ -212,37 +377,51 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
                             let total = urls.len();
                             let _ = tx.send(AppEvent::DownloadProgress(0, total)).await;
-                            
-                            let completed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                            let stream = futures::stream::iter(urls.into_iter().enumerate()).map(|(i, url)| {
-                                let client_inner = client_clone.clone();
-                                let filepath = download_dir.join(format!("{:03}.jpeg", i));
-                                let tx_inner = tx.clone();
-                                let completed_inner = completed.clone();
-                                async move {
-                                    if let Ok(bytes) = client_inner.download_page(&url).await {
-                                        let _ = std::fs::write(&filepath, bytes);
-                                        let c = completed_inner.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-                                        let _ = tx_inner.send(AppEvent::DownloadProgress(c, total)).await;
+
+                            let completed =
+                                std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                            let stream = futures::stream::iter(urls.into_iter().enumerate()).map(
+                                |(i, url)| {
+                                    let client_inner = client_clone.clone();
+                                    let filepath = download_dir.join(format!("{:03}.jpeg", i));
+                                    let tx_inner = tx.clone();
+                                    let completed_inner = completed.clone();
+                                    async move {
+                                        if let Ok(bytes) = client_inner.download_page(&url).await {
+                                            let _ = std::fs::write(&filepath, bytes);
+                                            let c = completed_inner
+                                                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                                                + 1;
+                                            let _ = tx_inner
+                                                .send(AppEvent::DownloadProgress(c, total))
+                                                .await;
+                                        }
                                     }
-                                }
-                            });
-                            
+                                },
+                            );
+
                             use futures::StreamExt;
-                            stream.buffer_unordered(config.concurrent_downloads).collect::<Vec<()>>().await;
-                            
-                            let _ = tx.send(AppEvent::DownloadComplete(manga_title, chapter_num)).await;
+                            stream
+                                .buffer_unordered(config.concurrent_downloads)
+                                .collect::<Vec<()>>()
+                                .await;
+
+                            let _ = tx
+                                .send(AppEvent::DownloadComplete(manga_title, chapter_num))
+                                .await;
                         } else {
-                            let _ = tx.send(AppEvent::DownloadError("Failed to fetch chapter pages".to_string())).await;
+                            let _ = tx
+                                .send(AppEvent::DownloadError(
+                                    "Failed to fetch chapter pages".to_string(),
+                                ))
+                                .await;
                         }
                     });
                 }
                 Action::LoadReader(manga_title, chapter_num, chapter_id) => {
                     let config = config::KomicalConfig::load();
-                    let download_dir = config.downloads_dir()
-                        .join(&manga_title)
-                        .join(&chapter_num);
-                        
+                    let download_dir = config.downloads_dir().join(&manga_title).join(&chapter_num);
+
                     if download_dir.exists() && download_dir.is_dir() {
                         let mut local_urls = Vec::new();
                         if let Ok(entries) = std::fs::read_dir(&download_dir) {
@@ -256,7 +435,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         }
                         local_urls.sort();
                         if !local_urls.is_empty() {
-                            let _ = event_tx_clone.send(AppEvent::ReaderPagesLoaded(local_urls)).await;
+                            let _ = event_tx_clone
+                                .send(AppEvent::ReaderPagesLoaded(local_urls))
+                                .await;
                             continue;
                         }
                     }
@@ -265,10 +446,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         if let Ok(urls) = client.get_chapter_pages(&chapter_id).await {
                             let _ = event_tx_clone.send(AppEvent::ReaderPagesLoaded(urls)).await;
                         } else {
-                            let _ = event_tx_clone.send(AppEvent::DownloadError("Failed to fetch chapter pages".to_string())).await;
+                            let _ = event_tx_clone
+                                .send(AppEvent::DownloadError(
+                                    "Failed to fetch chapter pages".to_string(),
+                                ))
+                                .await;
                         }
                     } else {
-                        let _ = event_tx_clone.send(AppEvent::DownloadError("Local chapter not found and no ID provided".to_string())).await;
+                        let _ = event_tx_clone
+                            .send(AppEvent::DownloadError(
+                                "Local chapter not found and no ID provided".to_string(),
+                            ))
+                            .await;
                     }
                 }
                 Action::PreloadPages(mut urls, cancel_token) => {
@@ -279,43 +468,74 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         let temp_dir = std::env::temp_dir().join("komical_cache");
                         let _ = std::fs::create_dir_all(&temp_dir);
 
-                        let process_page = |index: usize, url: String, tx: tokio::sync::mpsc::Sender<AppEvent>, client_clone: crate::api::MangapillClient, temp_dir: std::path::PathBuf, cancel_token: std::sync::Arc<std::sync::atomic::AtomicBool>| async move {
-                            if cancel_token.load(std::sync::atomic::Ordering::Relaxed) { return; }
-                            
+                        let process_page = |index: usize,
+                                            url: String,
+                                            tx: tokio::sync::mpsc::Sender<AppEvent>,
+                                            client_clone: crate::api::MangapillClient,
+                                            temp_dir: std::path::PathBuf,
+                                            cancel_token: std::sync::Arc<
+                            std::sync::atomic::AtomicBool,
+                        >| async move {
+                            if cancel_token.load(std::sync::atomic::Ordering::Relaxed) {
+                                return;
+                            }
+
                             let is_local = std::path::Path::new(&url).exists();
                             let local_path = if is_local {
                                 url.clone()
                             } else {
                                 if let Ok(bytes) = client_clone.download_page(&url).await {
-                                    if cancel_token.load(std::sync::atomic::Ordering::Relaxed) { return; }
+                                    if cancel_token.load(std::sync::atomic::Ordering::Relaxed) {
+                                        return;
+                                    }
                                     use std::hash::{Hash, Hasher};
-                                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                                    let mut hasher =
+                                        std::collections::hash_map::DefaultHasher::new();
                                     url.hash(&mut hasher);
                                     let hash = hasher.finish();
                                     let temp_path = temp_dir.join(format!("{:x}.jpg", hash));
                                     if let Ok(_) = std::fs::write(&temp_path, &bytes) {
                                         if let Some(path_str) = temp_path.to_str() {
                                             path_str.to_string()
-                                        } else { return; }
-                                    } else { return; }
-                                } else { return; }
+                                        } else {
+                                            return;
+                                        }
+                                    } else {
+                                        return;
+                                    }
+                                } else {
+                                    return;
+                                }
                             };
-                            
-                            if cancel_token.load(std::sync::atomic::Ordering::Relaxed) { return; }
-                            let _ = tx.send(AppEvent::PagePreloaded(index, url, local_path.clone())).await;
-                            
+
+                            if cancel_token.load(std::sync::atomic::Ordering::Relaxed) {
+                                return;
+                            }
+                            let _ = tx
+                                .send(AppEvent::PagePreloaded(index, url, local_path.clone()))
+                                .await;
+
                             match tokio::task::spawn_blocking(move || {
                                 let bytes = std::fs::read(&local_path)?;
-                                image::load_from_memory(&bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-                            }).await.unwrap_or(Err(std::io::Error::new(std::io::ErrorKind::Other, "Thread panic"))) {
+                                image::load_from_memory(&bytes).map_err(|e| {
+                                    std::io::Error::new(std::io::ErrorKind::InvalidData, e)
+                                })
+                            })
+                            .await
+                            .unwrap_or(Err(std::io::Error::new(
+                                std::io::ErrorKind::Other,
+                                "Thread panic",
+                            ))) {
                                 Ok(img) => {
-                                    if cancel_token.load(std::sync::atomic::Ordering::Relaxed) { return; }
+                                    if cancel_token.load(std::sync::atomic::Ordering::Relaxed) {
+                                        return;
+                                    }
                                     let _ = tx.send(AppEvent::PageImageLoaded(index, img)).await;
                                 }
                                 Err(_) => {}
                             }
                         };
-                        
+
                         // Fast-track the very first page
                         if !urls.is_empty() {
                             let (index, url) = urls.remove(0);
@@ -324,40 +544,29 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             let temp_ft = temp_dir.clone();
                             let cancel_ft = cancel_token.clone();
                             tokio::spawn(async move {
-                                process_page(index, url, tx_ft, client_ft, temp_ft, cancel_ft).await;
+                                process_page(index, url, tx_ft, client_ft, temp_ft, cancel_ft)
+                                    .await;
                             });
                         }
-                        
+
                         let stream = futures::stream::iter(urls).map(|(index, url)| {
                             let tx = tx.clone();
                             let client_clone = client_clone.clone();
                             let temp_dir = temp_dir.clone();
                             let cancel_token = cancel_token.clone();
                             async move {
-                                process_page(index, url, tx, client_clone, temp_dir, cancel_token).await;
+                                process_page(index, url, tx, client_clone, temp_dir, cancel_token)
+                                    .await;
                             }
                         });
-                        stream.buffer_unordered(config.concurrent_downloads.max(10)).collect::<Vec<()>>().await;
+                        stream
+                            .buffer_unordered(config.concurrent_downloads.max(10))
+                            .collect::<Vec<()>>()
+                            .await;
                     });
                 }
                 Action::InjectCachedReader(urls) => {
                     let _ = event_tx_clone.send(AppEvent::ReaderPagesLoaded(urls)).await;
-                }
-                Action::LoadPageImage(index, local_path) => {
-                    let tx = event_tx_clone.clone();
-                    tokio::spawn(async move {
-                        match tokio::task::spawn_blocking(move || {
-                            let bytes = std::fs::read(&local_path)?;
-                            image::load_from_memory(&bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-                        }).await.unwrap_or(Err(std::io::Error::new(std::io::ErrorKind::Other, "Thread panic"))) {
-                            Ok(img) => {
-                                let _ = tx.send(AppEvent::PageImageLoaded(index, img)).await;
-                            }
-                            Err(e) => {
-                                let _ = tx.send(AppEvent::DownloadError(format!("Failed to open image: {}", e))).await;
-                            }
-                        }
-                    });
                 }
                 Action::LoadMangaDetails(manga_id) => {
                     let tx = event_tx_clone.clone();
@@ -369,16 +578,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                 let _ = tx.send(AppEvent::ChaptersLoaded(chapters)).await;
                             }
                             Err(_) => {
-                                let _ = tx.send(AppEvent::DownloadError("Failed to load manga details".to_string())).await;
+                                let _ = tx
+                                    .send(AppEvent::DownloadError(
+                                        "Failed to load manga details".to_string(),
+                                    ))
+                                    .await;
                             }
                         }
                     });
                 }
                 Action::DeleteDownload(manga_title, chapter_num) => {
                     let config = config::KomicalConfig::load();
-                    let dir = config.downloads_dir()
-                        .join(&manga_title)
-                        .join(&chapter_num);
+                    let dir = config.downloads_dir().join(&manga_title).join(&chapter_num);
                     let _ = std::fs::remove_dir_all(&dir);
                 }
                 Action::LoadDownloads => {
@@ -391,11 +602,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             for entry in entries.flatten() {
                                 if entry.path().is_dir() {
                                     if let Some(manga_title) = entry.file_name().to_str() {
-                                        if let Ok(chapter_entries) = std::fs::read_dir(entry.path()) {
+                                        if let Ok(chapter_entries) = std::fs::read_dir(entry.path())
+                                        {
                                             for chapter_entry in chapter_entries.flatten() {
                                                 if chapter_entry.path().is_dir() {
-                                                    if let Some(chapter_num) = chapter_entry.file_name().to_str() {
-                                                        downloads.push(format!("{} - {}", manga_title, chapter_num));
+                                                    if let Some(chapter_num) =
+                                                        chapter_entry.file_name().to_str()
+                                                    {
+                                                        downloads.push(format!(
+                                                            "{} - {}",
+                                                            manga_title, chapter_num
+                                                        ));
                                                     }
                                                 }
                                             }
@@ -433,18 +650,162 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn notification_timeout(app: &App) -> Option<u64> {
+    (app.config.notification_timeout_secs != 0)
+        .then_some(app.config.notification_timeout_secs.saturating_mul(20))
+}
+
+async fn prefetch_next_chapter(app: &mut App) {
+    if app.prefetch_triggered || app.reader_pages.is_empty() {
+        return;
+    }
+
+    let progress = (app.current_page + 1) as f64 / app.reader_pages.len() as f64;
+    if progress < 0.8 {
+        return;
+    }
+
+    let Some(current_index) = app.chapter_list_state.selected() else {
+        return;
+    };
+    if current_index == 0 {
+        return;
+    }
+
+    let Some(next_chapter) = app.chapters.get(current_index - 1) else {
+        return;
+    };
+    let Some(manga) = app.selected_manga.as_ref() else {
+        return;
+    };
+
+    app.prefetch_triggered = true;
+    app.next_chapter_preloading = true;
+    let _ = app
+        .action_tx
+        .send(Action::PreloadNextChapterFull(
+            manga.title.clone(),
+            next_chapter.title.clone(),
+            next_chapter.id.clone(),
+        ))
+        .await;
+}
+
+async fn finish_current_chapter(app: &mut App) {
+    let Some(current_index) = app.chapter_list_state.selected() else {
+        return;
+    };
+
+    let finished_title = app
+        .chapters
+        .get(current_index)
+        .map(|chapter| chapter.title.clone())
+        .unwrap_or_else(|| "Chapter".to_string());
+
+    if let (Some(chapter), Some(manga)) =
+        (app.chapters.get(current_index), app.selected_manga.as_ref())
+    {
+        let _ = app
+            .action_tx
+            .send(Action::ToggleChapterRead(
+                manga.id.clone(),
+                manga.title.clone(),
+                chapter.id.clone(),
+                true,
+            ))
+            .await;
+    }
+
+    if current_index == 0 {
+        app.popup_message = Some(format!("✓ {} complete · End of manga", finished_title));
+        app.popup_timeout = notification_timeout(app);
+        app.pet_level = app.pet_level.saturating_add(1);
+        app.current_screen = CurrentScreen::MangaDetails;
+        return;
+    }
+
+    // Stop page workers from the completed chapter before replacing reader state.
+    app.preload_cancel_token
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+
+    let next_index = current_index - 1;
+    let Some(next_chapter) = app.chapters.get(next_index).cloned() else {
+        return;
+    };
+    let manga_title = app.selected_manga.as_ref().map(|manga| manga.title.clone());
+
+    app.chapter_list_state.select(Some(next_index));
+    app.reader_chapter_title = Some(next_chapter.title.clone());
+    app.current_page = 0;
+    app.reader_scroll_y = 0;
+    app.reader_zoom = 1.0;
+    app.processed_image_cache = None;
+    app.prefetch_triggered = false;
+    app.next_chapter_preloading = false;
+    app.popup_message = Some(format!(
+        "✓ {} complete · Now reading {}",
+        finished_title, next_chapter.title
+    ));
+    app.popup_timeout = notification_timeout(app);
+
+    let fully_preloaded = app
+        .next_chapter_images
+        .take()
+        .filter(|(chapter_id, _, _, _)| chapter_id == &next_chapter.id);
+
+    if let Some((_, _, paths, images)) = fully_preloaded {
+        if !paths.is_empty() && images.len() == paths.len() && images.iter().all(Option::is_some) {
+            app.reader_pages = paths;
+            app.reader_images = images;
+            app.reader_loading = false;
+        } else if !paths.is_empty() {
+            app.reader_loading = true;
+            let _ = app.action_tx.send(Action::InjectCachedReader(paths)).await;
+        } else if let Some(title) = manga_title {
+            app.reader_loading = true;
+            let _ = app
+                .action_tx
+                .send(Action::LoadReader(
+                    title,
+                    next_chapter.title.clone(),
+                    next_chapter.id.clone(),
+                ))
+                .await;
+        }
+    } else {
+        let cached_urls = app
+            .next_chapter_cache
+            .take()
+            .filter(|(chapter_id, _)| chapter_id == &next_chapter.id)
+            .map(|(_, urls)| urls);
+
+        app.reader_loading = true;
+        if let Some(urls) = cached_urls {
+            let _ = app.action_tx.send(Action::InjectCachedReader(urls)).await;
+        } else if let Some(title) = manga_title {
+            let _ = app
+                .action_tx
+                .send(Action::LoadReader(
+                    title,
+                    next_chapter.title.clone(),
+                    next_chapter.id.clone(),
+                ))
+                .await;
+        }
+    }
+}
+
 async fn run_app<B: Backend>(
-    terminal: &mut Terminal<B>, 
+    terminal: &mut Terminal<B>,
     app: &mut App,
     event_rx: mpsc::Receiver<AppEvent>,
-    
-) -> io::Result<()> 
-where 
+) -> io::Result<()>
+where
     std::io::Error: From<<B as Backend>::Error>,
 {
     let mut reader = EventStream::new();
     let mut app_events = ReceiverStream::new(event_rx);
-    
+
     let (tick_tx, mut tick_rx) = mpsc::channel(1);
     tokio::spawn(async move {
         loop {
@@ -493,22 +854,22 @@ where
                                 KeyCode::Char('/') => {
                                     app.main_tab = 2; // Search
                                     app.input_mode = crate::app::InputMode::Editing;
-                                    
+
                                 }
                                 KeyCode::Char('s') => { app.main_tab = 3; }
-                                KeyCode::Char('1') => { 
-                                    app.main_tab = 0; 
+                                KeyCode::Char('1') => {
+                                    app.main_tab = 0;
                                     app.active_pane = 1;
                                 }
-                                KeyCode::Char('2') => { 
-                                    app.main_tab = 1; 
-                                    let _ = app.action_tx.try_send(Action::LoadHistory); 
+                                KeyCode::Char('2') => {
+                                    app.main_tab = 1;
+                                    let _ = app.action_tx.try_send(Action::LoadHistory);
                                 }
-                                KeyCode::Char('3') => { 
-                                    app.main_tab = 2; 
+                                KeyCode::Char('3') => {
+                                    app.main_tab = 2;
                                 }
-                                KeyCode::Char('4') => { 
-                                    app.main_tab = 3; 
+                                KeyCode::Char('4') => {
+                                    app.main_tab = 3;
                                 }
                                 KeyCode::Char('j') | KeyCode::Down => {
                                     if app.main_tab == 2 {
@@ -762,10 +1123,13 @@ where
                             crate::app::InputMode::MusicPath => match key.code {
                                 KeyCode::Enter => {
                                     app.config.local_music_path = app.music_input_value.clone();
-                                    app.config.save();
+                                    if let Err(error) = app.config.save() {
+                                        app.popup_message = Some(format!("Could not save settings: {error}"));
+                                        app.popup_timeout = notification_timeout(app);
+                                    }
                                     app.music_input_open = false;
                                     app.input_mode = crate::app::InputMode::Normal;
-                                    
+
                                     // Spawn new audio thread
                                     if let Some(tx) = &app.audio_tx {
                                         let _ = tx.send(crate::app::AudioCommand::Play(app.config.local_music_path.clone()));
@@ -880,19 +1244,19 @@ where
                                     app.visual_selection_start = None;
                                 }
                             }
-                            KeyCode::Char('m') | KeyCode::Char('r') => {
+                            KeyCode::Char('m') => {
                                 let end_idx = app.chapter_list_state.selected().unwrap_or(0);
                                 let start_idx = app.visual_selection_start.unwrap_or(end_idx);
                                 let min = std::cmp::min(start_idx, end_idx);
                                 let max = std::cmp::max(start_idx, end_idx);
-                                
-                                if let Some(manga) = &app.selected_manga {
+
+                                if app.selected_manga.is_some() {
                                     let mut to_update = Vec::new();
                                     // we determine read state based on the first chapter in the selection
                                     let first_read = if let Some(ch) = app.chapters.get(min) {
                                         app.read_chapters.contains(&ch.id)
                                     } else { false };
-                                    
+
                                     for i in min..=max {
                                         if let Some(ch) = app.chapters.get(i) {
                                             to_update.push(ch.id.clone());
@@ -922,7 +1286,7 @@ where
                                             }
                                         }
                                         if !to_update.is_empty() {
-                                            
+
                                             let _ = app.action_tx.send(Action::ToggleChaptersRead(manga.id.clone(), manga.title.clone(), to_update, true)).await;
                                         }
                                     }
@@ -937,7 +1301,7 @@ where
                                         }
                                     }
                                     if !to_update.is_empty() {
-                                        
+
                                         let _ = app.action_tx.send(Action::ToggleChaptersRead(manga.id.clone(), manga.title.clone(), to_update, true)).await;
                                     }
                                 }
@@ -953,11 +1317,13 @@ where
                                 }
                             }
                             KeyCode::PageDown => {
-                                let i = match app.chapter_list_state.selected() {
-                                    Some(i) => if i + 10 >= app.chapters.len() { app.chapters.len() - 1 } else { i + 10 },
-                                    None => 0,
-                                };
-                                app.chapter_list_state.select(Some(i));
+                                if !app.chapters.is_empty() {
+                                    let i = match app.chapter_list_state.selected() {
+                                        Some(i) => (i + 10).min(app.chapters.len() - 1),
+                                        None => 0,
+                                    };
+                                    app.chapter_list_state.select(Some(i));
+                                }
                             }
                             KeyCode::PageUp => {
                                 let i = match app.chapter_list_state.selected() {
@@ -969,13 +1335,14 @@ where
                             KeyCode::Char('c') => {
                                 if app.selected_manga.is_some() {
                                     let mut unread_ch = None;
-                                    for ch in app.chapters.iter().rev() {
+                                    for (index, ch) in app.chapters.iter().enumerate().rev() {
                                         if !app.read_chapters.contains(&ch.id) {
-                                            unread_ch = Some(ch.clone());
+                                            unread_ch = Some((index, ch.clone()));
                                             break;
                                         }
                                     }
-                                    if let Some(ch) = unread_ch {
+                                    if let Some((index, ch)) = unread_ch {
+                                        app.chapter_list_state.select(Some(index));
                                         app.current_screen = CurrentScreen::Reader;
                                         app.reader_loading = true;
                                         app.reader_images.clear();
@@ -984,6 +1351,8 @@ where
                                         app.popup_message = None;
                                         app.popup_timeout = None;
                                         if let Some(manga) = &app.selected_manga {
+                                            app.reader_chapter_title = Some(ch.title.clone());
+                                            app.reader_manga_title = Some(manga.title.clone());
                                             let _ = app.action_tx.send(Action::LoadReader(manga.title.clone(), ch.title.clone(), ch.id.clone())).await;
                                         }
                                     }
@@ -1003,7 +1372,9 @@ where
                                             app.current_screen = CurrentScreen::Reader;
                                             app.popup_message = None;
                                             app.popup_timeout = None;
-                                            
+                                            app.reader_chapter_title = Some(ch_num.clone());
+                                            app.reader_manga_title = Some(title.clone());
+
                                             let _ = app.action_tx.send(Action::LoadReader(title, ch_num, chapter.id.clone())).await;
                                         }
                                     }
@@ -1017,7 +1388,7 @@ where
                                             if !is_downloaded {
                                                 let title = app.selected_manga.as_ref().unwrap().title.clone();
                                                 let ch_num = chapter.title.clone();
-                                                
+
                                                 app.download_queue.push_back((title.clone(), ch_num.clone(), chapter.id.clone()));
                                                 if !app.is_downloading {
                                                     app.is_downloading = true;
@@ -1085,7 +1456,7 @@ where
                                     let ch = app.picker.font_size().height as f32;
                                     let term_w = (crossterm::terminal::size().map(|s| s.0).unwrap_or(80) as f32) * cw;
                                     let term_h = (crossterm::terminal::size().map(|s| s.1).unwrap_or(24).saturating_sub(2) as f32) * ch;
-                                    
+
                                     let ih = img.height() as f32;
                                     let mut crop_h;
                                     if app.config.view_mode == "width" {
@@ -1101,10 +1472,10 @@ where
                                             crop_h = ih / app.reader_zoom;
                                         }
                                     }
-                                    
+
                                     if crop_h > ih { crop_h = ih; }
                                     if crop_h < 1.0 { crop_h = 1.0; }
-                                    
+
                                     let scroll_amount = (crop_h * 0.8) as u32;
 
                                     let is_fit = app.config.view_mode == "fit" && app.reader_zoom <= 1.0;
@@ -1122,56 +1493,14 @@ where
                                             app.reader_scroll_y = 0;
                                             app.reader_zoom = 1.0;
                                             app.processed_image_cache = None;
-                                            
+
                                             if app.reader_images[app.current_page].is_none() {
                                                 app.reader_loading = true;
                                             }
+
+                                            prefetch_next_chapter(app).await;
                                         } else {
-                                            // End of Chapter
-                                            if let Some(i) = app.chapter_list_state.selected() {
-                                                if let Some(chapter) = app.chapters.get(i) {
-                                                    if let Some(manga) = &app.selected_manga {
-                                                        let _ = app.action_tx.send(Action::ToggleChapterRead(manga.id.clone(), manga.title.clone(), chapter.id.clone(), true)).await;
-                                                    }
-                                                }
-                                                
-                                                if i > 0 {
-                                                    let next_i = i - 1;
-                                                    app.chapter_list_state.select(Some(next_i));
-                                                    if let Some(next_chap) = app.chapters.get(next_i) {
-                                                        if let Some((cached_id, cached_urls)) = &app.next_chapter_cache {
-                                                            if cached_id == &next_chap.id {
-                                                                // Cache hit! Instantly load it
-                                                                let urls_clone = cached_urls.clone();
-                                                                app.next_chapter_cache = None;
-                                                                app.popup_message = Some(format!("Loading {}...", next_chap.title));
-                                                                // Need to dispatch an event to self to load it, or just do what AppEvent::ReaderPagesLoaded does
-                                                                // Since we can't emit AppEvent directly here easily without event_tx, we'll just trigger LoadReader which handles the cache transparently if we modify it, 
-                                                                // Wait, I can't emit AppEvent! But I CAN send Action::LoadReader!
-                                                                // To make it instant, I should update Action::LoadReader to check the cache, wait, I can't because LoadReader is in tokio::spawn.
-                                                                // Let's just create an Action::InjectCachedReader(urls)
-                                                                let _ = app.action_tx.send(Action::InjectCachedReader(urls_clone)).await;
-                                                            } else {
-                                                                if let Some(manga) = &app.selected_manga {
-                                                                    let _ = app.action_tx.send(Action::LoadReader(manga.title.clone(), next_chap.title.clone(), next_chap.id.clone())).await;
-                                                                }
-                                                            }
-                                                        } else {
-                                                            if let Some(manga) = &app.selected_manga {
-                                                                let _ = app.action_tx.send(Action::LoadReader(manga.title.clone(), next_chap.title.clone(), next_chap.id.clone())).await;
-                                                            }
-                                                        }
-                                                    }
-                                                    continue;
-                                                }
-                                            }
-                                            app.popup_message = Some("End of Manga!".to_string());
-                                            app.popup_timeout = if app.config.notification_timeout_secs == 0 { None } else { Some(app.config.notification_timeout_secs * 20) };
-                                            app.pet_level += 1;
-                                            app.current_screen = CurrentScreen::MangaDetails;
-                                            if app.main_tab == 1 {
-                                                app.active_pane = 2;
-                                            }
+                                            finish_current_chapter(app).await;
                                         }
                                     }
                                 }
@@ -1183,25 +1512,14 @@ where
                                         app.reader_scroll_y = 0;
                                         app.reader_zoom = 1.0;
                                         app.processed_image_cache = None;
-                                        
+
                                         if app.reader_images[app.current_page].is_none() {
                                             app.reader_loading = true;
                                         }
+
+                                        prefetch_next_chapter(app).await;
                                     } else {
-                                        // End of Chapter
-                                        if let Some(i) = app.chapter_list_state.selected() {
-                                            if let Some(chapter) = app.chapters.get(i) {
-                                                if let Some(manga) = &app.selected_manga {
-                                                    let _ = app.action_tx.send(Action::ToggleChapterRead(manga.id.clone(), manga.title.clone(), chapter.id.clone(), true)).await;
-                                                }
-                                            }
-                                        }
-                                        app.popup_message = Some("End of Chapter!".to_string());
-                                        app.popup_timeout = if app.config.notification_timeout_secs == 0 { None } else { Some(app.config.notification_timeout_secs * 20) };
-                                        app.current_screen = CurrentScreen::MangaDetails;
-                                        if app.main_tab == 1 {
-                                            app.active_pane = 2;
-                                        }
+                                        finish_current_chapter(app).await;
                                     }
                                 }
                             }
@@ -1211,7 +1529,7 @@ where
                                     app.reader_scroll_y = 0;
                                     app.reader_zoom = 1.0;
                                     app.processed_image_cache = None;
-                                    
+
                                     if app.reader_images[app.current_page].is_none() {
                                         app.reader_loading = true;
                                     }
@@ -1225,7 +1543,7 @@ where
                                     let ch = app.picker.font_size().height as f32;
                                     let term_w = (crossterm::terminal::size().map(|s| s.0).unwrap_or(80) as f32) * cw;
                                     let term_h = (crossterm::terminal::size().map(|s| s.1).unwrap_or(24).saturating_sub(2) as f32) * ch;
-                                    
+
                                     let ih = img.height() as f32;
                                     let mut crop_h;
                                     if app.config.view_mode == "width" {
@@ -1255,7 +1573,7 @@ where
                                         let ch = app.picker.font_size().height as f32;
                                         let term_w = (crossterm::terminal::size().map(|s| s.0).unwrap_or(80) as f32) * cw;
                                         let term_h = (crossterm::terminal::size().map(|s| s.1).unwrap_or(24).saturating_sub(2) as f32) * ch;
-                                        
+
                                         let ih = img.height() as f32;
                                         let mut crop_h;
                                         if app.config.view_mode == "width" {
@@ -1315,9 +1633,6 @@ where
             }
             Some(app_event) = app_events.next() => {
                 match app_event {
-                    AppEvent::TotalChaptersReadLoaded(total) => {
-                        app.total_chapters_read = total;
-                    }
                     AppEvent::PopupMessage(msg) => {
                         app.popup_message = Some(msg);
                         app.popup_timeout = Some(40);
@@ -1366,14 +1681,14 @@ where
                         app.popup_message = Some(msg);
                         app.popup_timeout = if app.config.notification_timeout_secs == 0 { None } else { Some(app.config.notification_timeout_secs * 20) };
                         app.download_status = None;
-                        
+
                         // Process the next item in the queue if any
                         if let Some((next_title, next_ch, next_id)) = app.download_queue.pop_front() {
                             let _ = app.action_tx.send(Action::DownloadChapter(next_title, next_ch, next_id)).await;
                         } else {
                             app.is_downloading = false;
                         }
-                        
+
                         // Refresh the downloads tab
                         let _ = app.action_tx.try_send(Action::LoadDownloads);
                     }
@@ -1384,7 +1699,7 @@ where
                             app.popup_message = Some(format!("Error loading image: {}", err));
                             app.popup_timeout = if app.config.notification_timeout_secs == 0 { None } else { Some(app.config.notification_timeout_secs * 20) };
                         }
-                        
+
                     }
                     AppEvent::DownloadsLoaded(downloads) => {
                         app.downloaded_files = downloads;
@@ -1395,8 +1710,6 @@ where
                         app.reader_images = vec![None; app.reader_pages.len()];
                         // Ensure we're on the Reader screen
                         app.current_screen = CurrentScreen::Reader;
-                        app.popup_message = None;
-                        app.popup_timeout = None;
                         if !app.reader_pages.is_empty() {
                             app.preload_cancel_token.store(true, std::sync::atomic::Ordering::Relaxed);
                             let new_token = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1404,7 +1717,10 @@ where
                             let to_preload: Vec<(usize, String)> = app.reader_pages.iter().enumerate().map(|(i, url)| (i, url.clone())).collect();
                             let _ = app.action_tx.send(Action::PreloadPages(to_preload, new_token)).await;
                             app.reader_loading = true; // Wait for the first image to decode
-                            
+                            app.prefetch_triggered = false;
+                            app.next_chapter_images = None;
+                            app.next_chapter_preloading = false;
+
                             // Trigger prefetching for the next chronological chapter
                             if let Some(i) = app.chapter_list_state.selected() {
                                 if i > 0 {
@@ -1423,6 +1739,22 @@ where
                     AppEvent::NextChapterPreloaded(chapter_id, urls) => {
                         app.next_chapter_cache = Some((chapter_id, urls));
                     }
+                    AppEvent::NextChapterFullyPreloaded(chapter_id, chapter_title, local_paths, images) => {
+                        let expected_id = app
+                            .chapter_list_state
+                            .selected()
+                            .and_then(|index| index.checked_sub(1))
+                            .and_then(|index| app.chapters.get(index))
+                            .map(|chapter| chapter.id.as_str());
+                        if expected_id == Some(chapter_id.as_str()) {
+                            app.next_chapter_images = if local_paths.is_empty() {
+                                None
+                            } else {
+                                Some((chapter_id, chapter_title, local_paths, images))
+                            };
+                            app.next_chapter_preloading = false;
+                        }
+                    }
                     AppEvent::PagePreloaded(index, _url, local_path) => {
                         if index < app.reader_pages.len() {
                             app.reader_pages[index] = local_path;
@@ -1434,8 +1766,6 @@ where
                             if index == app.current_page {
                                 app.reader_loading = false;
                                 app.processed_image_cache = None;
-                                app.popup_message = None;
-                                app.popup_timeout = None;
                             }
                         }
                     }
@@ -1454,7 +1784,7 @@ where
                             p.y += p.speed_y;
                             p.phase += 0.05;
                             p.x += p.speed_x + p.phase.sin() * 0.1;
-                            
+
                             // Wrap around
                             if p.y > 60.0 {
                                 p.y = -2.0;
@@ -1464,9 +1794,6 @@ where
                             }
                         }
                     }
-                    AppEvent::SettingsImagesLoaded(imgs) => {
-                        app.settings_images = imgs;
-                    }
                     AppEvent::MangaDetailsLoaded(manga) => {
                         // Only process if this is still the manga we are trying to view
                         if Some(&manga.id) == app.pending_manga_id.as_ref() {
@@ -1475,7 +1802,7 @@ where
                             let download_dir = std::path::PathBuf::from(&app.base_path)
                                 .join("downloads")
                                 .join(&manga.title);
-                                
+
                             app.downloaded_chapters.clear();
                             if download_dir.exists() && download_dir.is_dir() {
                                 if let Ok(entries) = std::fs::read_dir(download_dir) {
@@ -1494,7 +1821,7 @@ where
                             app.image_state = None; // Reset previous cover
                             app.chapters.clear();
                             app.chapter_list_state.select(Some(0));
-                            
+
                             let _ = app.action_tx.send(Action::LoadReadHistory(manga.id.clone())).await;
 
                             let _ = app.action_tx.send(Action::FetchCover(manga.cover_url.clone())).await;

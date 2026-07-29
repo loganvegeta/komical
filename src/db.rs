@@ -1,6 +1,6 @@
-use rusqlite::{params, Connection, Result};
 use crate::config::KomicalConfig;
-use serde::{Serialize, Deserialize};
+use rusqlite::{Connection, Result, params};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
@@ -20,7 +20,7 @@ impl DbClient {
             std::fs::create_dir_all(parent).unwrap_or(());
         }
         let conn = Connection::open(db_path)?;
-        
+
         conn.execute(
             "CREATE TABLE IF NOT EXISTS bookmarks (
                 manga_id TEXT PRIMARY KEY,
@@ -40,14 +40,23 @@ impl DbClient {
             )",
             [],
         )?;
-        
+
         // Ensure migration for existing DB
-        let _ = conn.execute("ALTER TABLE read_chapters ADD COLUMN manga_title TEXT NOT NULL DEFAULT 'Unknown'", []);
+        let _ = conn.execute(
+            "ALTER TABLE read_chapters ADD COLUMN manga_title TEXT NOT NULL DEFAULT 'Unknown'",
+            [],
+        );
 
         Ok(Self { conn })
     }
 
-    pub fn mark_chapter_read(&self, manga_id: &str, manga_title: &str, chapter_id: &str, read: bool) -> Result<()> {
+    pub fn mark_chapter_read(
+        &self,
+        manga_id: &str,
+        manga_title: &str,
+        chapter_id: &str,
+        read: bool,
+    ) -> Result<()> {
         if read {
             self.conn.execute(
                 "INSERT OR IGNORE INTO read_chapters (manga_id, chapter_id, manga_title) VALUES (?1, ?2, ?3)",
@@ -62,11 +71,18 @@ impl DbClient {
         Ok(())
     }
 
-    pub fn mark_chapters_read_batch(&self, manga_id: &str, manga_title: &str, chapter_ids: Vec<String>, read: bool) -> Result<()> {
+    pub fn mark_chapters_read_batch(
+        &self,
+        manga_id: &str,
+        manga_title: &str,
+        chapter_ids: Vec<String>,
+        read: bool,
+    ) -> Result<()> {
         let mut stmt = if read {
             self.conn.prepare("INSERT OR IGNORE INTO read_chapters (manga_id, chapter_id, manga_title) VALUES (?1, ?2, ?3)")?
         } else {
-            self.conn.prepare("DELETE FROM read_chapters WHERE manga_id = ?1 AND chapter_id = ?2")?
+            self.conn
+                .prepare("DELETE FROM read_chapters WHERE manga_id = ?1 AND chapter_id = ?2")?
         };
 
         for chapter_id in chapter_ids {
@@ -76,7 +92,9 @@ impl DbClient {
     }
 
     pub fn get_read_chapters(&self, manga_id: &str) -> Result<std::collections::HashSet<String>> {
-        let mut stmt = self.conn.prepare("SELECT chapter_id FROM read_chapters WHERE manga_id = ?1")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT chapter_id FROM read_chapters WHERE manga_id = ?1")?;
         let rows = stmt.query_map(params![manga_id], |row| row.get(0))?;
 
         let mut read_chapters = std::collections::HashSet::new();
@@ -105,7 +123,9 @@ impl DbClient {
     }
 
     pub fn get_bookmarks(&self) -> Result<Vec<Bookmark>> {
-        let mut stmt = self.conn.prepare("SELECT manga_id, title FROM bookmarks ORDER BY added_at DESC")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT manga_id, title FROM bookmarks ORDER BY added_at DESC")?;
         let bookmark_iter = stmt.query_map([], |row| {
             Ok(Bookmark {
                 manga_id: row.get(0)?,
@@ -128,7 +148,7 @@ impl DbClient {
              FROM read_chapters 
              WHERE manga_title != 'Unknown' 
              GROUP BY manga_id, manga_title 
-             ORDER BY last_read DESC LIMIT 50"
+             ORDER BY last_read DESC LIMIT 50",
         )?;
         let history_iter = stmt.query_map([], |row| {
             Ok(Bookmark {
@@ -136,7 +156,7 @@ impl DbClient {
                 title: row.get(1)?,
             })
         })?;
-        
+
         let mut history = Vec::new();
         for h in history_iter {
             if let Ok(item) = h {
