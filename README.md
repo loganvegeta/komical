@@ -1,13 +1,17 @@
 # ✧ Komical ✧
 
-Komical is a highly customized, ultra-fast, native terminal manga reader built in Rust. It utilizes a zero-latency multi-threaded engine to pull chapters from the Mangapill API, featuring a stunning "Anime Night Sky" terminal user interface, dynamic atmospheric audio, and flawless image scaling.
+Komical is a terminal manga reader built in Rust. It browses Mangapill, tracks your library and reading progress locally, and supports offline chapters.
 
 ## 🌸 Features
 
-- **Blazing Fast Networking**: Uses asynchronous `tokio` multi-threading with batch pre-caching so pages load instantly as you read.
+- **Paged discovery**: Browse beyond the first 50 results with genre, status, type, and year filters.
+- **Latest chapters**: See unread chapters for bookmarked titles and a Continue Reading shelf.
+- **Reader progress**: Resume chapter, page, scroll, zoom, and view mode; use thumbnails and a chapter-end card.
+- **Library organization**: Cover grid/list, sort, fuzzy search, unread counts, tags, collections, notes, ratings, and favorites.
+- **Data controls**: JSON backup/import, cache quota and cleanup, diagnostics export, and theme presets.
 - **Native TUI Rendering**: Renders manga directly inside your terminal using `ratatui` and native cell-based protocols.
-- **Anime Night Aesthetic**: Beautiful deep indigo and soft sakura pink styling, complete with a sparse, drifting petal animation that makes the terminal feel alive.
-- **Atmospheric Audio**: Uses `rodio` to dynamically synthesize pentatonic wind chimes, hopeful arpeggios, and soft UI blips depending on your actions.
+- **Adaptable appearance**: Sakura, high-contrast, and color-blind-friendly themes; compact layouts for smaller terminals.
+- **Optional audio**: Plays a local music file when configured.
 - **Local Library**: Fully integrated offline downloading. Read offline, track your read history, and bookmark series in your library backed by SQLite.
 - **Smart Image Scaling**: "Width" mode seamlessly centers and maps images to the screen width, while "Fit" mode perfectly shrinks full pages to stay in bounds, bypassing alignment issues.
 
@@ -34,6 +38,10 @@ When you first launch the app, a `komical.toml` file will automatically be gener
 concurrent_downloads = 3       # How many pages to precache at once
 throttle_ms = 50              # Delay between API requests to prevent rate-limiting
 view_mode = "width"           # Set to "width" or "fit"
+preload_ahead = 5             # Pages to fetch ahead of the current page
+cache_limit_mb = 512          # Cache quota
+theme = "sakura"             # Or high-contrast / colorblind; custom themes in themes/*.toml
+reduced_motion = false
 ```
 
 The database (`komical.db`) and downloads directory (`downloads/`) will also be created automatically where the binary is run.
@@ -41,21 +49,28 @@ The database (`komical.db`) and downloads directory (`downloads/`) will also be 
 ## 🎮 Controls
 
 ### Global Navigation
-- `[1]`, `[2]`, `[3]` - Switch between Library, Search, and Settings tabs.
+- `[1]`–`[5]` - Latest, Library, History, Discover, Settings.
 - `[j]` / `[k]` or `Up/Down Arrows` - Scroll through lists.
 - `[q]` - Go back / Exit current screen.
+- `[Tab]` - Swap panes where available.
 
-### Search Tab
-- `[i]` - Enter text input mode.
-- `[Enter]` - Search.
-- `[Esc]` - Exit input mode.
-- `[v]` - Select a manga and view details.
+### Discover and Library
+- `[/]` - Search Discover or fuzzy-filter Library and History.
+- `[Enter]` - Apply a filter or open the selected title.
+- `[n]` - Load the next Discover page.
+- `[V]` / `[O]` - Toggle Library grid/list or cycle sort.
+- `[u]` / `[w]` - Filter Library to unread or downloaded titles.
+- `[R]` - Refresh bookmarked-title chapter updates.
+- `[c]` - Resume the most recent reading position from Latest.
+- `[E]` / `[I]` - Export/import `komical-backup.json`.
 
 ### Manga Details / Library
 - `[b]` - Add/Remove from Bookmarks.
 - `[d]` - Download a chapter for offline reading.
 - `[m]` - Mark a chapter as Read.
 - `[Enter]` - Open the Chapter Reader.
+- `[F]` / `[R]` - Toggle favorite / cycle rating.
+- `[T]` / `[C]` / `[N]` - Edit tags / collection / notes.
 
 ### Reader Screen
 - `[Space]` - Scroll down intelligently. At the very bottom, it automatically loads the next page.
@@ -64,6 +79,12 @@ The database (`komical.db`) and downloads directory (`downloads/`) will also be 
 - `[f]` - Toggle between `width` (normal) and `fit` view modes.
 - `[+]` / `[-]` - Zoom in and out.
 - `[q]` - Return to chapter list.
+- `[t]` - Toggle the page-thumbnail scrubber.
+- `[` / `]` - Adjust brightness; `;` / `'` - Adjust contrast; `u` / `U` - Adjust sharpness; `0` - Reset image controls.
+- `[B]` - Cycle reader background (theme, black, gray, paper).
+- At the chapter end, `[Enter]` opens the next chapter, `[b]` returns to chapters, and `[r]` rereads.
+
+Settings: `[t]` cycles themes, `[a]` toggles reduced motion, `[+/-]` changes the cache quota, and `[D]` exports redacted diagnostics.
 
 ---
 

@@ -1,0 +1,36 @@
+KOMICAL UI / APP RESTRUCTURE OPTIONS
+====================================
+
+Recommended: reading-first workspace
+------------------------------------
+Home: Continue Reading, new chapters from bookmarks, and one update badge.
+Library: cover grid/list, saved filters, collections, downloads, and bulk actions.
+Discover: query plus collapsible genre/status/type/year filters and paged results.
+Reader: content-first canvas; controls appear on input, with thumbnails and chapter-end card.
+Settings: appearance, storage, connectivity, data import/export, and diagnostics.
+
+Alternative A: compact terminal mode
+------------------------------------
+One active pane at a time on terminals under 80 columns. Use Tab to swap panes.
+Keep a one-line contextual shortcut bar; no persistent sidebars or decorative animations.
+
+Alternative B: dashboard mode
+-----------------------------
+Home shows a multi-column mix of continue-reading cards, new chapters, and downloads.
+Best for large terminals, but should not be the default because it reduces reading focus.
+
+Suggested architecture
+----------------------
+1. Split main.rs into input/controller, background jobs, reader, and download modules.
+2. Replace numeric tab/pane state with enums and typed navigation routes.
+3. Keep source parsing behind a provider trait and add HTML fixture tests.
+4. Introduce one state store for library metadata, reading progress, and updates.
+5. Define semantic theme colors (surface, text, accent, warning, selection) in theme files.
+6. Add a lightweight command palette and a unified action registry for keyboard help.
+7. Persist the library grid/list choice, sort, filters, and active theme.
+
+Visual direction
+----------------
+Use a restrained dark palette, one accent color, consistent spacing, short labels,
+clear selected/focused states, and cover art only where it improves recognition.
+Favor stable layouts over flicker, dense ASCII decoration, or multiple simultaneous popups.

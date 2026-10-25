@@ -11,6 +11,98 @@ pub struct MangaData {
     pub status: String,
     pub manga_type: String,
     pub year: String,
+    pub genres: Vec<String>,
+}
+
+pub const GENRES: &[&str] = &[
+    "Action",
+    "Adventure",
+    "Cars",
+    "Comedy",
+    "Dementia",
+    "Demons",
+    "Doujinshi",
+    "Drama",
+    "Ecchi",
+    "Fantasy",
+    "Game",
+    "Gender Bender",
+    "Harem",
+    "Historical",
+    "Horror",
+    "Isekai",
+    "Josei",
+    "Kids",
+    "Magic",
+    "Martial Arts",
+    "Mecha",
+    "Military",
+    "Music",
+    "Mystery",
+    "Parody",
+    "Police",
+    "Psychological",
+    "Romance",
+    "Samurai",
+    "School",
+    "Sci-Fi",
+    "Seinen",
+    "Shoujo",
+    "Shoujo Ai",
+    "Shounen",
+    "Shounen Ai",
+    "Slice of Life",
+    "Space",
+    "Sports",
+    "Super Power",
+    "Supernatural",
+    "Thriller",
+    "Tragedy",
+    "Vampire",
+    "Yaoi",
+    "Yuri",
+];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchRequest {
+    pub query: String,
+    pub genres: Vec<String>,
+    pub status: String,
+    pub manga_type: String,
+    pub year_from: Option<u16>,
+    pub year_to: Option<u16>,
+    pub page: usize,
+}
+
+impl SearchRequest {
+    pub fn url(&self) -> String {
+        let mut url = format!(
+            "https://mangapill.com/search?q={}",
+            urlencoding::encode(&self.query)
+        );
+        for genre in &self.genres {
+            url.push_str("&genre=");
+            url.push_str(&urlencoding::encode(genre));
+        }
+        if !self.status.is_empty() {
+            url.push_str("&status=");
+            url.push_str(&urlencoding::encode(&self.status));
+        }
+        if !self.manga_type.is_empty() {
+            url.push_str("&type=");
+            url.push_str(&urlencoding::encode(&self.manga_type));
+        }
+        url.push_str(&format!("&page={}", self.page.max(1)));
+        url
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SearchPage {
+    pub results: Vec<MangaData>,
+    pub page: usize,
+    pub has_next: bool,
+    pub request: SearchRequest,
 }
 
 #[derive(Debug, Clone)]
@@ -19,14 +111,9 @@ pub struct ChapterData {
     pub title: String,
 }
 
-use std::collections::HashMap;
-use std::sync::Arc;
-use tokio::sync::RwLock;
-
 #[derive(Clone)]
 pub struct MangapillClient {
     client: Client,
-    cache: Arc<RwLock<HashMap<String, String>>>,
 }
 
 impl MangapillClient {
@@ -44,47 +131,23 @@ impl MangapillClient {
             .tcp_keepalive(std::time::Duration::from_secs(60))
             .build()
             .unwrap_or_else(|_| Client::new());
-        Self {
-            client,
-            cache: Arc::new(RwLock::new(HashMap::new())),
-        }
-    }
-
-    async fn get_cached_html(&self, url: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
-        {
-            let cache = self.cache.read().await;
-            if let Some(cached) = cache.get(url) {
-                return Ok(cached.clone());
-            }
-        }
-        let html = self.client.get(url).send().await?.text().await?;
-        let mut cache = self.cache.write().await;
-        cache.insert(url.to_string(), html.clone());
-        Ok(html)
+        Self { client }
     }
 
     pub async fn search_manga(
         &self,
-        query: &str,
-        filter: &str,
-    ) -> Result<Vec<MangaData>, Box<dyn Error + Send + Sync>> {
-        let genre_param = if !filter.starts_with("Any") {
-            format!("&genre={}", filter.to_lowercase())
-        } else {
-            "".to_string()
-        };
-        let url = format!(
-            "https://mangapill.com/search?q={}{}",
-            urlencoding::encode(query),
-            genre_param
-        );
-        let html = self.get_cached_html(&url).await?;
+        request: &SearchRequest,
+    ) -> Result<SearchPage, Box<dyn Error + Send + Sync>> {
+        let url = request.url();
+        let html = self.client.get(&url).send().await?.text().await?;
         let document = Html::parse_document(&html);
 
         let card_sel = Selector::parse("div.my-3.grid > div").unwrap();
         let link_sel = Selector::parse("a").unwrap();
         let img_sel = Selector::parse("img").unwrap();
         let title_sel = Selector::parse("div.mt-3.font-black").unwrap();
+        let badge_group_sel = Selector::parse("div.flex.flex-wrap.gap-1.mt-1").unwrap();
+        let badge_sel = Selector::parse(":scope > div").unwrap();
 
         let mut results = Vec::new();
 
@@ -107,60 +170,62 @@ impl MangapillClient {
                             .map(|t| t.text().collect::<String>())
                             .unwrap_or_else(|| "Unknown".to_string());
 
+                        let groups: Vec<Vec<String>> = card
+                            .select(&badge_group_sel)
+                            .map(|group| {
+                                group
+                                    .select(&badge_sel)
+                                    .map(|badge| {
+                                        badge.text().collect::<String>().trim().to_string()
+                                    })
+                                    .filter(|badge| !badge.is_empty())
+                                    .collect()
+                            })
+                            .collect();
+                        let metadata = groups.first();
+                        let year = metadata
+                            .and_then(|items| items.get(1))
+                            .cloned()
+                            .unwrap_or_default();
+                        if let Ok(year_number) = year.parse::<u16>() {
+                            if request.year_from.is_some_and(|from| year_number < from)
+                                || request.year_to.is_some_and(|to| year_number > to)
+                            {
+                                continue;
+                            }
+                        } else if request.year_from.is_some() || request.year_to.is_some() {
+                            continue;
+                        }
+
                         results.push(MangaData {
                             id,
                             title,
                             cover_url,
                             description: "Loading...".to_string(),
-                            status: "Unknown".to_string(),
-                            manga_type: "Unknown".to_string(),
-                            year: "Unknown".to_string(),
+                            status: metadata
+                                .and_then(|items| items.get(2))
+                                .cloned()
+                                .unwrap_or_default(),
+                            manga_type: metadata
+                                .and_then(|items| items.first())
+                                .cloned()
+                                .unwrap_or_default(),
+                            year,
+                            genres: groups.get(1).cloned().unwrap_or_default(),
                         });
                     }
                 }
             }
         }
-        Ok(results)
-    }
-
-    pub async fn get_latest_manga(&self) -> Result<Vec<MangaData>, Box<dyn Error + Send + Sync>> {
-        let url = "https://mangapill.com/";
-        let html = self.get_cached_html(url).await?;
-        let document = Html::parse_document(&html);
-
-        let card_sel = Selector::parse("div.rounded").unwrap();
-        let manga_link_sel = Selector::parse("a[href^=\"/manga/\"]").unwrap();
-        let img_sel = Selector::parse("img").unwrap();
-
-        let mut results = Vec::new();
-
-        for card in document.select(&card_sel) {
-            if let Some(link) = card.select(&manga_link_sel).next() {
-                if let Some(href) = link.value().attr("href") {
-                    let id = href.replace("/manga/", "");
-                    let title = link.text().collect::<String>().trim().to_string();
-                    let cover_url = card
-                        .select(&img_sel)
-                        .next()
-                        .and_then(|img| img.value().attr("data-src"))
-                        .unwrap_or("")
-                        .to_string();
-
-                    if !id.is_empty() && !title.is_empty() {
-                        results.push(MangaData {
-                            id,
-                            title,
-                            cover_url,
-                            description: "Latest Update".to_string(),
-                            status: "Unknown".to_string(),
-                            manga_type: "Unknown".to_string(),
-                            year: "Unknown".to_string(),
-                        });
-                    }
-                }
-            }
-        }
-        Ok(results)
+        let has_next = document
+            .select(&Selector::parse("a[href*='page=']").unwrap())
+            .any(|link| link.text().collect::<String>().trim() == "Next");
+        Ok(SearchPage {
+            results,
+            page: request.page.max(1),
+            has_next,
+            request: request.clone(),
+        })
     }
 
     pub async fn get_manga(
@@ -252,6 +317,7 @@ impl MangapillClient {
                 status,
                 manga_type,
                 year,
+                genres: Vec::new(),
             },
             results,
         ))
@@ -341,5 +407,42 @@ impl MangapillClient {
             delay *= 2; // exponential backoff: 500 → 1000 → 2000
         }
         Err("Failed to download page after 3 retries".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_url_keeps_multiple_genres_and_page() {
+        let request = SearchRequest {
+            query: "one piece".into(),
+            genres: vec!["Action".into(), "Slice of Life".into()],
+            status: "publishing".into(),
+            page: 3,
+            ..Default::default()
+        };
+        assert_eq!(
+            request.url(),
+            "https://mangapill.com/search?q=one%20piece&genre=Action&genre=Slice%20of%20Life&status=publishing&page=3"
+        );
+    }
+
+    #[test]
+    fn search_metadata_selector_reads_direct_badges() {
+        let html = Html::parse_fragment(
+            "<div class='flex flex-wrap gap-1 mt-1'><div>Manga</div><div>2024</div><div>Publishing</div></div>",
+        );
+        let group = Selector::parse("div.flex.flex-wrap.gap-1.mt-1").unwrap();
+        let badge = Selector::parse(":scope > div").unwrap();
+        let labels: Vec<_> = html
+            .select(&group)
+            .next()
+            .unwrap()
+            .select(&badge)
+            .map(|node| node.text().collect::<String>())
+            .collect();
+        assert_eq!(labels, ["Manga", "2024", "Publishing"]);
     }
 }

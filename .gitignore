@@ -2,4 +2,7 @@
 /downloads
 komical.db
 komical.toml
+komical-backup.json
+komical-diagnostics.txt
+komical-errors.jsonl
 Cargo.lock
