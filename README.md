@@ -57,7 +57,7 @@ The database (`komical.db`) and downloads directory (`downloads/`) will also be 
 ### Discover and Library
 - `[/]` - Search Discover or fuzzy-filter Library and History.
 - `[Enter]` - Apply a filter or open the selected title.
-- `[n]` - Load the next Discover page.
+- `[n]` / `[p]` - Open the next / previous Discover page (50 results per page).
 - `[V]` / `[O]` - Toggle Library grid/list or cycle sort.
 - `[u]` / `[w]` - Filter Library to unread or downloaded titles.
 - `[R]` - Refresh bookmarked-title chapter updates.

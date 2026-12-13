@@ -1284,7 +1284,7 @@ where
                             crate::app::InputMode::Normal => {
 
                                 match key.code {
-                                KeyCode::Char('p') | KeyCode::Char('P') => {
+                                KeyCode::Char('P') => {
                                     if let Some(tx) = &app.audio_tx {
                                         let _ = tx.send(crate::app::AudioCommand::Toggle);
                                         app.is_music_playing = !app.is_music_playing;
@@ -1357,6 +1357,15 @@ where
                                     if app.main_tab == TAB_DISCOVER && app.search_has_next && !app.is_searching {
                                         app.search_request.page += 1;
                                         app.is_searching = true;
+                                        app.search_started_tick = app.tick_count;
+                                        let _ = app.action_tx.send(Action::Search(app.search_request.clone())).await;
+                                    }
+                                }
+                                KeyCode::Char('p') => {
+                                    if app.main_tab == TAB_DISCOVER && app.search_request.page > 1 && !app.is_searching {
+                                        app.search_request.page -= 1;
+                                        app.is_searching = true;
+                                        app.search_started_tick = app.tick_count;
                                         let _ = app.action_tx.send(Action::Search(app.search_request.clone())).await;
                                     }
                                 }
@@ -1621,7 +1630,7 @@ where
                                             if let Some(i) = app.filter_list_state.selected() {
                                                 app.toggle_discover_filter(i);
                                                 app.is_searching = true;
-                                                app.search_results.clear();
+                                                app.search_started_tick = app.tick_count;
                                                 if app.offline_mode {
                                                     app.is_searching = false;
                                                     app.popup_message = Some("Offline Mode is active".to_string());
@@ -1629,12 +1638,9 @@ where
                                                 } else {
                                             app.search_request.query = app.search_query.clone();
                                             app.search_request.page = 1;
-                                            let _ = app.action_tx.try_send(Action::Search(app.search_request.clone()));
+                                            let _ = app.action_tx.send(Action::Search(app.search_request.clone())).await;
                                                 }
-                                                app.active_pane = 2;
-                                                if app.search_list_state.selected().is_none() {
-                                                    app.search_list_state.select(Some(0));
-                                                }
+                                                // Keep focus on filters so multiple genres can be selected quickly.
                                             }
                                         } else {
                                             if let Some(i) = app.search_list_state.selected() {
@@ -1684,7 +1690,7 @@ where
                             crate::app::InputMode::Editing => match key.code {
                                 KeyCode::Enter => {
                                     app.is_searching = true;
-                                    app.search_results.clear();
+                                    app.search_started_tick = app.tick_count;
                                     app.search_list_state.select(None);
                                     app.search_request.query = app.search_query.clone();
                                     app.search_request.page = 1;
@@ -2301,6 +2307,7 @@ where
                         if request != app.search_request { continue; }
                         log_error("discover", &message);
                         app.is_searching = false;
+                        app.search_request.page = app.last_loaded_search_page;
                         app.popup_message = Some(message);
                         app.popup_timeout = notification_timeout(app);
                     }
@@ -2324,22 +2331,7 @@ where
                         }
                     }
                     AppEvent::SearchResults(page) => {
-                        if page.request != app.search_request { continue; }
-                        if page.page == 1 { app.search_results.clear(); }
-                        app.search_request.page = page.page;
-                        app.search_has_next = page.has_next;
-                        let mut results = page.results;
-                        if app.only_unread {
-                            results.retain(|manga| app.library_summaries.get(&manga.id).is_some_and(|summary| summary.unread_count > 0));
-                        }
-                        if app.only_downloaded {
-                            results.retain(|manga| app.downloaded_files.iter().any(|file| file.starts_with(&format!("{} - ", manga.title))));
-                        }
-                        app.search_results.extend(results);
-                        app.is_searching = false;
-                        if !app.search_results.is_empty() {
-                            app.search_list_state.select(Some(0));
-                        }
+                        app.apply_search_page(page);
                     }
                     AppEvent::CoverDownloaded(bytes) => {
                         if let Ok(dyn_img) = image::load_from_memory(&bytes) {

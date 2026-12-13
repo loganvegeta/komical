@@ -337,12 +337,14 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
             );
         frame.render_stateful_widget(list, shelf_area[1], &mut app.latest_list_state);
     } else if app.main_tab == TAB_DISCOVER {
-        let search_title = if app.input_mode == crate::app::InputMode::Editing {
-            " Search (Active) "
+        let search_title = if app.is_searching {
+            format!("Search · loading page {}", app.search_request.page)
+        } else if app.input_mode == crate::app::InputMode::Editing {
+            "Search · typing".to_string()
         } else {
-            " Search "
+            "Search".to_string()
         };
-        let search_block = dark_block(search_title, app.tick_count, app.glitch_mode, 84)
+        let search_block = dark_block(&search_title, app.tick_count, app.glitch_mode, 84)
             .border_style(if app.input_mode == crate::app::InputMode::Editing {
                 Style::default().fg(get_border_active(app.tick_count, 0))
             } else {
@@ -445,9 +447,14 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         }
 
         let title = format!(
-            "Discover · {} shown · page {}{}",
-            app.search_results.len(),
+            "Discover · page {} · {} shown{}{}",
             app.search_request.page,
+            app.search_results.len(),
+            if app.search_request.page > 1 {
+                " · [p] previous"
+            } else {
+                ""
+            },
             if app.search_has_next {
                 " · [n] next"
             } else {
@@ -463,7 +470,25 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         );
         let mut results_items = vec![];
         if app.is_searching {
-            results_items.push(ratatui::widgets::ListItem::new("Searching..."));
+            let elapsed = app.tick_count.saturating_sub(app.search_started_tick) / 20;
+            let status = if elapsed >= 5 {
+                format!(
+                    "{} Still waiting for page {} from MangaPill ({}s)…",
+                    loading_symbol(app),
+                    app.search_request.page,
+                    elapsed
+                )
+            } else {
+                format!(
+                    "{} Fetching page {} from MangaPill…",
+                    loading_symbol(app),
+                    app.search_request.page
+                )
+            };
+            results_items.push(ratatui::widgets::ListItem::new(status));
+            results_items.push(ratatui::widgets::ListItem::new(
+                "Your filters are applied; results will appear here when ready.",
+            ));
         } else if app.search_results.is_empty() {
             results_items.push(ratatui::widgets::ListItem::new(
                 "No results. Press [/] to search or change filters.",
@@ -472,7 +497,7 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
             for (i, manga) in app.search_results.iter().enumerate() {
                 results_items.push(ratatui::widgets::ListItem::new(format!(
                     "{:>3}  {}  ·  {} {}  ·  {}",
-                    i + 1,
+                    app.search_request.page.saturating_sub(1) * 50 + i + 1,
                     manga.title,
                     manga.year,
                     manga.status,
@@ -849,11 +874,19 @@ fn render_main_screen(frame: &mut Frame, app: &mut App) {
         format!(":{}█", app.command_input)
     } else {
         match app.main_tab {
-            TAB_LATEST => " [c] Resume  [R] Check updates  [j/k] Choose  [Enter] Open  [1-5] Tabs ".to_string(),
-            TAB_LIBRARY => " [/] Filter  [u] Unread  [w] Downloaded  [V] Grid/List  [O] Sort  [R] Refresh ".to_string(),
+            TAB_LATEST => " [c] Resume  [R] Check updates  [j/k] Choose  [Enter] Open  [1-5] Tabs "
+                .to_string(),
+            TAB_LIBRARY => {
+                " [/] Filter  [u] Unread  [w] Downloaded  [V] Grid/List  [O] Sort  [R] Refresh "
+                    .to_string()
+            }
             TAB_HISTORY => " [/] Filter  [j/k] Choose  [Enter] Open  [b] Bookmark ".to_string(),
-            TAB_DISCOVER => " [/] Search  [Tab] Filters/Results  [Enter] Apply/Open  [n] Next page  [b] Bookmark ".to_string(),
-            _ => " [t] Theme  [a] Reduce motion  [+/-] Cache quota  [m] Music  [E/I] Backup ".to_string(),
+            TAB_DISCOVER => {
+                " [/] Search  [Tab] Filters/Results  [Enter] Apply/Open  [p/n] Pages  [b] Bookmark "
+                    .to_string()
+            }
+            _ => " [t] Theme  [a] Reduce motion  [+/-] Cache quota  [m] Music  [E/I] Backup "
+                .to_string(),
         }
     };
     if app.input_mode == crate::app::InputMode::LocalSearch {

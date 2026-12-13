@@ -167,6 +167,7 @@ pub struct App {
     pub search_results: Vec<MangaData>,
     pub search_request: SearchRequest,
     pub search_has_next: bool,
+    pub last_loaded_search_page: usize,
     pub latest_chapters: Vec<LatestChapter>,
     pub latest_list_state: ListState,
     pub latest_refreshing: bool,
@@ -192,6 +193,7 @@ pub struct App {
     pub only_downloaded: bool,
     pub bookmarks: Vec<Bookmark>,
     pub is_searching: bool,
+    pub search_started_tick: u64,
     pub action_tx: mpsc::Sender<Action>,
     pub image_state: Option<StatefulProtocol>,
     pub cover_width: Option<u32>,
@@ -265,6 +267,37 @@ pub struct App {
 }
 
 impl App {
+    pub fn apply_search_page(&mut self, page: SearchPage) {
+        if page.request != self.search_request {
+            return;
+        }
+        let mut results = page.results;
+        if self.only_unread {
+            results.retain(|manga| {
+                self.library_summaries
+                    .get(&manga.id)
+                    .is_some_and(|summary| summary.unread_count > 0)
+            });
+        }
+        if self.only_downloaded {
+            results.retain(|manga| {
+                self.downloaded_files
+                    .iter()
+                    .any(|file| file.starts_with(&format!("{} - ", manga.title)))
+            });
+        }
+        self.search_results = results;
+        self.search_request.page = page.page;
+        self.last_loaded_search_page = page.page;
+        self.search_has_next = page.has_next;
+        self.is_searching = false;
+        self.search_list_state
+            .select(if self.search_results.is_empty() {
+                None
+            } else {
+                Some(0)
+            });
+    }
     pub fn fuzzy_match(haystack: &str, query: &str) -> bool {
         let mut chars = haystack.chars().flat_map(char::to_lowercase);
         query
@@ -438,6 +471,7 @@ impl App {
                 ..Default::default()
             },
             search_has_next: false,
+            last_loaded_search_page: 1,
             latest_chapters: Vec::new(),
             latest_list_state: ListState::default(),
             latest_refreshing: true,
@@ -462,7 +496,8 @@ impl App {
             only_unread: false,
             only_downloaded: false,
             bookmarks: Vec::new(),
-            is_searching: false,
+            is_searching: true,
+            search_started_tick: 0,
             action_tx,
             image_state: None,
             cover_width: None,
@@ -596,6 +631,44 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn result(number: usize) -> MangaData {
+        MangaData {
+            id: format!("manga-{number}"),
+            title: format!("Manga {number}"),
+            cover_url: String::new(),
+            description: String::new(),
+            status: String::new(),
+            manga_type: String::new(),
+            year: String::new(),
+            genres: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn next_discover_page_replaces_previous_results() {
+        let (sender, _) = mpsc::channel(1);
+        let mut app = App::new(sender);
+        app.search_request.page = 1;
+        let first_request = app.search_request.clone();
+        app.apply_search_page(SearchPage {
+            results: (1..=50).map(result).collect(),
+            page: 1,
+            has_next: true,
+            request: first_request,
+        });
+        app.search_request.page = 2;
+        let second_request = app.search_request.clone();
+        app.apply_search_page(SearchPage {
+            results: (51..=100).map(result).collect(),
+            page: 2,
+            has_next: true,
+            request: second_request,
+        });
+        assert_eq!(app.search_results.len(), 50);
+        assert_eq!(app.search_results[0].id, "manga-51");
+        assert_eq!(app.search_list_state.selected(), Some(0));
+    }
 
     #[test]
     fn fuzzy_search_matches_noncontiguous_case_insensitive_text() {
